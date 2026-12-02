@@ -12,7 +12,7 @@ export function orderPeroduaDocuments<T extends Entry>(entries: T[]): T[] {
   for (const date of [...new Set(entries.map(entry => entry.data.delivery_date))].sort()) {
     const daily = entries.filter(entry => entry.data.delivery_date === date);
     daily.filter(entry => family(entry) === 'PG').sort((a, b) => (trip(a) - trip(b) || 0) ||
-      natural(a.data.PIDO, b.data.PIDO) || a.data.delivery_time.localeCompare(b.data.delivery_time) || a.key.localeCompare(b.key)).forEach(push);
+      natural(a.data.PIDO, b.data.PIDO) || a.key.localeCompare(b.key)).forEach(push);
     const groups = new Map<string, { entry: T; item: Item }[]>();
     for (const entry of daily.filter(entry => family(entry) === 'PM')) {
       for (const item of entry.data.Item.length ? entry.data.Item : [{}]) {

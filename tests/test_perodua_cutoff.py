@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -9,6 +10,7 @@ from perodua_business_date import delivery_business_date
 from perodua_cli import generate_saved
 from perodua_storage import load_ledger, save_ledger
 from excel_export import document_key
+from functions_Perodua import collect_delivery_datetime
 from openpyxl import load_workbook
 
 
@@ -90,6 +92,30 @@ class PeroduaCutoffTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'printed PG delivery date'):
                     generate_saved(root, root / 'unused.json', [next_day['key']], date_action='save', save_id=identity)
                 self.assertEqual(load_ledger(root), before_reject)
+
+    def test_pg_resolves_older_document_keys_after_clock_or_trip_metadata_changes(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            numbered = document('PG4', '2026-11-24', '02:25', 4)
+            unnumbered = document('PG5', '2026-11-24', '04:10', None)
+            numbered['key'] = 'older-numbered-key'
+            unnumbered['key'] = 'older-unnumbered-key'
+            save_ledger(root, {'documents': [numbered, unnumbered]})
+            revised_numbered = root / 'revised-pg4.json'
+            revised_numbered.write_text(json.dumps({**numbered['data'], 'delivery_time': '14:25'}), encoding='utf-8')
+            revised_unnumbered = root / 'revised-pg5.json'
+            revised_unnumbered.write_text(json.dumps({**unnumbered['data'], 'delivery_time': '', 'delivery_trip': 5}), encoding='utf-8')
+            saved = generate_saved(root, root / 'unused.json', document_jsons=[revised_numbered, revised_unnumbered], date_action='save')
+            self.assertEqual(saved['document_keys'], ['older-numbered-key', 'older-unnumbered-key'])
+
+    def test_pg_uses_the_date_even_with_inconsistent_clocks(self):
+        schedule = 'Delivery Date/Time: 24/11/2026 02:25 P\nDelivery Date/Time: 24/11/2026 14:25'
+        self.assertEqual(collect_delivery_datetime(schedule, require_time=False),
+                         {'delivery_date': '2026-11-24', 'delivery_time': ''})
+        with self.assertRaisesRegex(ValueError, 'different delivery dates/times'):
+            collect_delivery_datetime(schedule)
+        with self.assertRaisesRegex(ValueError, 'different delivery dates/times'):
+            collect_delivery_datetime(schedule + '\nDelivery Date/Time: 25/11/2026', require_time=False)
 
     def test_append_respects_cutoff_entry_and_preserves_its_date_on_completion(self):
         with tempfile.TemporaryDirectory() as folder:

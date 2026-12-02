@@ -17,8 +17,7 @@ def ordered_items(documents):
     for day in sorted({entry['data']['delivery_date'] for entry in documents}):
         today = [entry for entry in documents if entry['data']['delivery_date'] == day]
         pg = [entry for entry in today if pido_family(entry['data']['PIDO']) == 'PG']
-        pg.sort(key=lambda entry: (trip_key(entry['data']), pido_key(entry['data']['PIDO']),
-                                   entry['data'].get('delivery_time', ''), entry['key']))
+        pg.sort(key=lambda entry: (trip_key(entry['data']), pido_key(entry['data']['PIDO']), entry['key']))
         for entry in pg:
             result.extend((entry, item) for item in sorted(entry['data'].get('Item', []), key=item_number))
         groups = {}

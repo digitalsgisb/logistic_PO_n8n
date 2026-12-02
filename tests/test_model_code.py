@@ -32,28 +32,30 @@ class ModelNoTest(unittest.TestCase):
                     finally:
                         book.close()
 
-    def test_pk_middle_part_rule_and_excel_model(self):
-        self.assertEqual(get_model_no('GC G01', '64770-BZ460-C0', '00123'), 'D66B BAD')
-        self.assertEqual(get_model_no('gcg01', '64770-bz460-c0', '00123'), 'D66B BAD')
+    def test_pm_and_pk_share_the_gcg01_rule(self):
+        for pido in ('PM123', '00123'):
+            with self.subTest(pido=pido):
+                self.assertEqual(get_model_no('GC G01', '64770-BZ460-C0', pido), 'D66B')
+                self.assertEqual(get_model_no('gcg01', '64770-bz460-c0', pido), 'D66B')
+                data = {'PIDO': pido, 'delivery_date': '2026-11-26', 'delivery_time': '08:50',
+                        'Item': [{'back_no': 'GC G01', 'part_no': '64770-BZ460-C0',
+                                  'part_name': 'CARPET', 'qty_per_box': 30, 'total_box': 1}]}
+                rows, _ = build_rows(data, {}, ['', '', ''])
+                book = load_workbook(BytesIO(workbook_bytes(rows)))
+                try:
+                    self.assertEqual(book.active['E2'].value, 'GC G01')
+                    self.assertEqual(book.active['G2'].value, pido)
+                    self.assertEqual(book.active['I2'].value, 'D66B')
+                finally:
+                    book.close()
         for back, part, pido in [('GC G01', '64770-BZ060-C0', '00123'),
                                  ('GC G01', '64770-XBZ460-C0', '00123'),
                                  ('GC G01', 'BZ460', '00123'),
                                  ('GC G02', '64770-BZ460-C0', '00123'),
-                                 ('GC G01', '64770-BZ460-C0', 'PM123'),
+                                 ('GC G01', '64770-XBZ460-C0', 'PM123'),
                                  ('GC G01', '64770-BZ460-C0', 'PG123')]:
             with self.subTest(back=back, part=part, pido=pido):
                 self.assertEqual(get_model_no(back, part, pido), 'no model')
-        data = {'PIDO': '00123', 'delivery_date': '2026-11-26', 'delivery_time': '08:50',
-                'Item': [{'back_no': 'GC G01', 'part_no': '64770-BZ460-C0',
-                          'part_name': 'CARPET', 'qty_per_box': 30, 'total_box': 1}]}
-        rows, _ = build_rows(data, {}, ['', '', ''])
-        book = load_workbook(BytesIO(workbook_bytes(rows)))
-        try:
-            self.assertEqual(book.active['E2'].value, 'GC G01')
-            self.assertEqual(book.active['G2'].value, '00123')
-            self.assertEqual(book.active['I2'].value, 'D66B BAD')
-        finally:
-            book.close()
 
     def test_default_model_no(self):
         for value in ['GCI005', 'GCI010', 'GCI501', None, '', '  ']:

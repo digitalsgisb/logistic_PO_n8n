@@ -67,13 +67,11 @@ and Delivery worksheet. Mixed cards display PERODUA PM & PK; mixed Excel names u
 before adding POs. Same-date batches have separate IDs/files; repeated filenames
 receive `(1)`, `(2)`, and so on. PO membership is deduplicated within a batch.
 
-Existing sort/model/destination rules remain: PM uses Back No groups and model
-mapping, with destination 1045(SDY); PK uses trip ordering and
-1047(PK). PK Back No GC G01 with middle part code BZ460 maps to D66B BAD; other
-PK combinations return no model. Both sort delivery dates from earliest to latest. PG keeps trip/item order.
-Model conditions live in `server/perodua-models.json`. PM/PK use a single Total Qty
-column calculated as Qty per Box × Total Box; the two factors remain in extracted
-data but are not separate Excel columns. Delivery Time and TRIP are the final columns.
+PM groups by Back No and uses destination 1045(SDY). PK sorts by trip and uses
+destination 1047(PK). Both map Back No `GC G01` with middle part code `BZ460`
+to `D66B`. Every D66B match uses `D66B` in Excel. Model conditions live in
+`server/perodua-models.json`. PM/PK calculate the Total Qty column as Qty per
+Box × Total Box. Delivery Time and TRIP are the final columns.
 
 Perodua PDF/extraction sidecars remain under `DATA_DIR/<job>/perodua/<file>/` and
 Excel versions under `DATA_DIR/perodua/exports/`. These are file artifacts; their
@@ -114,6 +112,9 @@ same-date batches, version retention and deletion authorization.
 
 PG uses the printed PDF delivery date for the history card and filename. PG POs
 on that date share a batch when uploaded together and sort by Delivery Trip.
+PG can use the printed date with a missing or incomplete clock. Matching PG POs
+use the printed trip regardless of the clock. POs without a trip follow the
+numbered trips.
 
 PM and PK can share a batch and use the printed delivery date and time in Malaysia
 local time. Deliveries before 08:00 go to the previous calendar day. Deliveries

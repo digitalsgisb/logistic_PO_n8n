@@ -12,6 +12,8 @@ import re
 
 import pymupdf
 
+from perodua_rules import pido_family
+
 
 
 def collect_client(text):
@@ -60,67 +62,41 @@ def collect_PIDO(text):
 
 
 
-def collect_delivery_datetime(text):
-
-    """Read the scheduled delivery date/time printed in the PDF."""
-
-    pattern = (
-
+def collect_delivery_datetime(text, require_time=True):
+    """Read the printed delivery date and capture time where available."""
+    date_pattern = (
         r"\bDelivery\s+Date\s*/\s*Time\s*:?\s*"
-
         r"([0-9]{1,2}/[0-9]{1,2}/(?:[0-9]{4}|[0-9]{2}))\b"
-
-        r"\s+([0-9]{1,2}:[0-9]{2})(?:\s*(AM|PM)\b)?"
-
     )
-
+    time_pattern = r"\s+([0-9]{1,2}:[0-9]{2})(?:\s*(AM|PM)\b)?"
+    pattern = date_pattern + (time_pattern if require_time else f"(?:{time_pattern})?")
     values = set()
 
     for match in re.finditer(pattern, text, re.IGNORECASE):
-
-        date, time, meridian = match.groups()
-
-        value = f"{date} {time}"
-
-        time_format = "%H:%M"
-
-        if meridian:
-
-            value += f" {meridian.upper()}"
-
-            time_format = "%I:%M %p"
-
-        for date_format in ("%d/%m/%Y", "%d/%m/%y"):
-
+        printed_date, clock, meridian = match.groups()
+        date_format = "%d/%m/%Y" if len(printed_date.rsplit('/', 1)[1]) == 4 else "%d/%m/%y"
+        try:
+            day = datetime.strptime(printed_date, date_format).date().isoformat()
+        except ValueError as error:
+            raise ValueError(f"Invalid delivery date: {printed_date!r}") from error
+        time = ""
+        if clock:
+            value = f"{clock} {meridian.upper()}" if meridian else clock
+            time_format = "%I:%M %p" if meridian else "%H:%M"
             try:
-
-                delivery = datetime.strptime(value, f"{date_format} {time_format}")
-
-                break
-
-            except ValueError:
-
-                continue
-
-        else:
-
-            raise ValueError(f"Invalid delivery date/time: {value!r}")
-
-        values.add((delivery.strftime("%Y-%m-%d"), delivery.strftime("%H:%M")))
-
-
+                time = datetime.strptime(value, time_format).strftime("%H:%M")
+            except ValueError as error:
+                if require_time:
+                    raise ValueError(f"Invalid delivery time: {value!r}") from error
+        values.add((day, time))
 
     if not values:
-
         raise ValueError("Delivery Date/Time was not found in this document.")
-
-    if len(values) != 1:
-
+    days = {day for day, _ in values}
+    if len(days) != 1 or (require_time and len(values) != 1):
         raise ValueError("Multiple different delivery dates/times were found.")
-
-    date, time = next(iter(values))
-
-    return {"delivery_date": date, "delivery_time": time}
+    time = next(iter(values))[1] if len(values) == 1 else ""
+    return {"delivery_date": days.pop(), "delivery_time": time}
 
 
 
@@ -302,7 +278,7 @@ def parse_document(page_texts):
 
     pido = collect_PIDO(document_text)
 
-    delivery = collect_delivery_datetime(document_text)
+    delivery = collect_delivery_datetime(document_text, require_time=pido_family(pido) != 'PG')
 
     items = []
 

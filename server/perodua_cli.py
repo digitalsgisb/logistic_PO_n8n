@@ -31,6 +31,29 @@ def save_json(target, value):
     write_atomic(target, json.dumps(value, ensure_ascii=False, indent=2, allow_nan=False).encode('utf-8'))
 
 
+def delivery_identity(data):
+    pido = str(data['PIDO']).casefold()
+    schedule = data.get('delivery_trip') if pido_family(pido) == 'PG' else data['delivery_time']
+    return pido, data['delivery_date'], schedule
+
+
+def saved_document_key(documents, data):
+    key = document_key(data)
+    if pido_family(data['PIDO']) != 'PG':
+        return key
+    # Older PG documents have timestamp-based keys referenced by saved batches.
+    pido, day, trip = delivery_identity(data)
+    candidates = [entry for entry in documents if delivery_identity(entry['data'])[:2] == (pido, day)]
+    matching = [entry['key'] for entry in candidates if document_key(entry['data']) == key]
+    if matching:
+        return key if key in matching else matching[0]
+    # Keep the original key when an otherwise identical PO gains a printed trip.
+    aliases = [entry['key'] for entry in candidates
+               if (trip is None or entry['data'].get('delivery_trip') is None)
+               and document_key({**entry['data'], 'delivery_trip': trip}) == key]
+    return aliases[0] if len(aliases) == 1 else key
+
+
 def process_pdf(pdf, source_name, output_dir, state_dir, settings_path, extract_only=False, serials=None):
     data = parse_document(extract_page_texts(Path(pdf).read_bytes()))
     output_dir, state_dir = Path(output_dir), Path(state_dir)
@@ -38,10 +61,11 @@ def process_pdf(pdf, source_name, output_dir, state_dir, settings_path, extract_
     state_dir.mkdir(parents=True, exist_ok=True)
     json_path = output_dir / 'extracted.json'
     save_json(json_path, data)
-    key = document_key(data)
     ledger = load_ledger(state_dir)
-    identity = lambda value: (str(value['PIDO']).casefold(), value['delivery_date'], value['delivery_time'])
-    if any(entry['key'] != key and identity(entry['data']) == identity(data) for entry in ledger['documents']):
+    key = saved_document_key(ledger['documents'], data)
+    identity = delivery_identity(data)
+    if any(entry['key'] != key and delivery_identity(entry['data']) == identity
+           and document_key(entry['data']) != document_key(data) for entry in ledger['documents']):
         raise ValueError(f"A different version of PIDO {data['PIDO']} is already saved. Review it before exporting.")
     if not any(entry['key'] == key for entry in ledger['documents']):
         ledger['documents'].append({'key': key, 'source_file': source_name, 'data': data, 'rows': None})
@@ -64,7 +88,8 @@ def generate_saved(state_dir, settings_path, document_keys=None, document_jsons=
     state_dir = Path(state_dir)
     ledger = load_ledger(state_dir)
     keys = list(document_keys or [])
-    keys.extend(document_key(json.loads(Path(file).read_text(encoding='utf-8'))) for file in document_jsons or [])
+    keys.extend(saved_document_key(ledger['documents'], json.loads(Path(file).read_text(encoding='utf-8')))
+                for file in document_jsons or [])
     if not keys:  # Standalone CLI convenience; the web API requires an explicit selection.
         keys = [entry['key'] for entry in ledger['documents'] if entry.get('rows') is None]
     if date_action:

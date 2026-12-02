@@ -18,4 +18,9 @@ test('history uses the same PM Back No groups and PG numeric trip order as Excel
     entry('PM13', 3, 'COVER', 'GC602'), entry('PM2', 3, 'CARPET', 'GC501')];
   assert.deepEqual(orderPeroduaDocuments(pm).map(value => value.key), ['PM2', 'PM11', 'PM10', 'PM13', 'PM12']);
   assert.deepEqual(orderPeroduaDocuments([entry('PG1', 12, 'CARPET'), entry('PG20', 2, 'CARPET')]).map(value => value.key), ['PG20', 'PG1']);
+  const sameTrip = entry('PG20', 2, 'CARPET');
+  assert.deepEqual(orderPeroduaDocuments([
+    { key: 'b', data: { ...sameTrip.data, delivery_time: '' } },
+    { key: 'a', data: { ...sameTrip.data, delivery_time: '15:00' } },
+  ]).map(value => value.key), ['a', 'b']);
 });

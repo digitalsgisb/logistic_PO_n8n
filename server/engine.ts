@@ -339,8 +339,11 @@ export class Engine {
         let key = file.perodua.document_key;
         if (!key && path.resolve(file.perodua.json_path).startsWith(root)) {
           const data = JSON.parse(await fs.readFile(file.perodua.json_path, 'utf8'));
+          const isPg = String(data.PIDO).trim().toUpperCase().startsWith('PG');
           key = review.documents.find(entry => entry.pido === data.PIDO &&
-            entry.delivery_date === data.delivery_date && entry.delivery_time === data.delivery_time)?.key;
+            entry.delivery_date === data.delivery_date && (isPg
+              ? (entry.delivery_trip ?? null) === (data.delivery_trip ?? null)
+              : entry.delivery_time === data.delivery_time))?.key;
         }
         if (!key || !keys.has(key)) continue;
         file.perodua = { ...file.perodua, status: 'ready', document_key: key, entry_id: date.id, save_date: date.date, date_status: date.status,

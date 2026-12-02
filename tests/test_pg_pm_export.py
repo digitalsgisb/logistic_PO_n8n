@@ -31,7 +31,8 @@ class PgPmExportTest(unittest.TestCase):
                  ('PG', 'GCI013', 'BZU60', 'D55L FC'), ('PG', 'GCI012', 'BZ300', 'D55L BAD'),
                  ('PG', 'GCI014', 'BY330', 'D74A'), ('PG', 'GCI005', 'BZ020', 'C. STEP'),
                  ('PM', 'GC 501', 'BZU90', 'D27A'), ('PM', 'GC601', 'BY880', 'D66B'),
-                 ('PM', 'GC201', 'BZF50', 'D38L'), ('PM', 'GC602', 'BZ060', 'D66B CASW')]
+                 ('PM', 'GC201', 'BZF50', 'D38L'), ('PM', 'GC602', 'BZ060', 'D66B'),
+                 ('PM', 'GC G01', 'BZ460', 'D66B')]
         for prefix, back, middle, expected in rules:
             with self.subTest(prefix=prefix, back=back):
                 self.assertEqual(get_model_no(back.lower(), f'64770-{middle.lower()}-C0', prefix.lower() + '123'), expected)
@@ -138,7 +139,7 @@ class PgPmExportTest(unittest.TestCase):
         self.assertEqual(pg, [])
         self.assertEqual([row[12] for row in pm], [3, 2, 1, 3, 1])
         self.assertEqual([row[6] for row in pm], ['PM2', 'PM11', 'PM10', 'PM13', 'PM12'])
-        self.assertEqual([row[8] for row in pm], ['D27A', 'D27A', 'D66B CASW', 'D66B CASW', 'D38L'])
+        self.assertEqual([row[8] for row in pm], ['D27A', 'D27A', 'D66B', 'D66B', 'D38L'])
         self.assertEqual([row[0] for row in pm], [100, 101, 102, 103, 104])
         self.assertEqual([row[3] for row in pm], ['PG300', 'PG301', 'PG302', 'PG303', 'PG304'])
         self.assertEqual(serials, ['104', '204', 'PG304'])

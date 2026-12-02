@@ -19,7 +19,7 @@ HEADERS = [
 WIDTHS = [13, 13, 16, 17, 15, 19, 21, 16, 20, 48, 16, 17, 12]
 PG_HEADERS = ["SO.NO", "DO GC ERP", "DO SG ERP", "SERIAL NO", "PDIO NO", "DATE", "MODEL", "DESCRIPTION", "QTY", "TRIP"]
 PG_WIDTHS = [14, 17, 17, 17, 21, 16, 16, 24, 15, 12]
-LAYOUT_VERSION = 12
+LAYOUT_VERSION = 13
 
 
 def malaysia_today():
@@ -46,9 +46,11 @@ def advance_serial(value, offset):
 
 
 def document_key(data):
-    # Trip metadata was added later. Keep existing PO identities stable so a
-    # re-upload enriches the same document instead of duplicating its quantity.
+    # PM/PK keep their existing keys. PG distinguishes numbered trips and ignores clocks.
     identity_data = {key: value for key, value in data.items() if key != "delivery_trip"}
+    if pido_family(data['PIDO']) == 'PG':
+        identity_data.pop('delivery_time', None)
+        identity_data['delivery_trip'] = data.get('delivery_trip')
     return sha256(json.dumps(identity_data, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
