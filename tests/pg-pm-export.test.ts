@@ -11,12 +11,12 @@ test('PG/PM mapping, Excel columns, mixed sheets and reopened dates follow the r
   });
 });
 
-test('history uses the same PM Back No groups and PG numeric trip order as Excel', () => {
-  const entry = (id: string, trip: number, name: string, back = 'GCI010') => ({ key: id, data: { PIDO: id,
-    delivery_date: '2026-11-25', delivery_time: '08:50', delivery_trip: trip, Item: [{ part_name: name, back_no: back }] } });
+test('history uses the same PM numeric PIDO order and PG trip order as Excel', () => {
+  const entry = (id: string, trip: number, name: string, back = 'GCI010', date = '2026-11-25') => ({ key: id, data: { PIDO: id,
+    delivery_date: date, delivery_time: '08:50', delivery_trip: trip, Item: [{ part_name: name, back_no: back }] } });
   const pm = [entry('PM10', 1, 'COVER', 'GC602'), entry('PM11', 2, 'DIFFERENT PART NAME', 'gc 501'), entry('PM12', 1, 'CARPET', 'GC201'),
-    entry('PM13', 3, 'COVER', 'GC602'), entry('PM2', 3, 'CARPET', 'GC501')];
-  assert.deepEqual(orderPeroduaDocuments(pm).map(value => value.key), ['PM2', 'PM11', 'PM10', 'PM13', 'PM12']);
+    entry('PM13', 3, 'COVER', 'GC602'), entry('PM2', 3, 'CARPET', 'GC501', '2026-11-26')];
+  assert.deepEqual(orderPeroduaDocuments(pm).map(value => value.key), ['PM2', 'PM10', 'PM11', 'PM12', 'PM13']);
   assert.deepEqual(orderPeroduaDocuments([entry('PG1', 12, 'CARPET'), entry('PG20', 2, 'CARPET')]).map(value => value.key), ['PG20', 'PG1']);
   const sameTrip = entry('PG20', 2, 'CARPET');
   assert.deepEqual(orderPeroduaDocuments([

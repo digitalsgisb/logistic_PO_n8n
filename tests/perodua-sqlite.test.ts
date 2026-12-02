@@ -75,6 +75,9 @@ test('Perodua saves to the same SQLite database, merges PM/PK, and preserves exi
     const mixedBook = await complete(mixed.id);
     const sheet = mixedBook.getWorksheet('Delivery')!;
     assert.equal(sheet.columnCount, 13);
+    assert.equal(sheet.getCell('F1').value, 'Destination');
+    assert.equal(sheet.getCell('F2').value, null);
+    assert.equal(sheet.getCell('F3').value, '1047(PK)');
     assert.equal(sheet.getCell('K1').value, 'Total Qty');
     assert.equal(sheet.getCell('K2').value, 60);
     assert.equal(sheet.getCell('K3').value, 60);
@@ -112,6 +115,13 @@ test('Perodua saves to the same SQLite database, merges PM/PK, and preserves exi
     assert.equal((await app.inject({ method: 'DELETE', url: '/api/history', headers })).statusCode, 200);
     assert.equal(store.db.prepare('SELECT count(*) AS n FROM perodua_documents').get()!.n, 0);
     assert.equal((await app.inject({ url: '/api/session', headers })).statusCode, 200);
+    const pmJob = await upload([sample('PM10', 1), sample('PM2', 3), sample('PM1', 2)]);
+    const [pm] = (await app.inject({ url: `/api/jobs/${pmJob}/saved-dates`, headers })).json().dates;
+    assert.deepEqual(pm.order_numbers, ['PM1', 'PM2', 'PM10']);
+    const pmSheet = (await complete(pm.id)).getWorksheet('Delivery')!;
+    assert.equal(pmSheet.columnCount, 12);
+    assert.equal(pmSheet.getCell('F1').value, 'PIDO Number');
+    assert.deepEqual([2, 3, 4].map(row => pmSheet.getCell(`F${row}`).value), ['PM1', 'PM2', 'PM10']);
   } finally { globalThis.fetch = oldFetch; await app.close(); await fs.rm(dir, { recursive: true, force: true }); }
 });
 
@@ -213,7 +223,7 @@ test('same-date Perodua batches stay separate, PM accepts PK, and incompatible t
   } finally { globalThis.fetch = oldFetch; await app.close(); await fs.rm(dir, { recursive: true, force: true }); }
 });
 
-test('PG uses the printed date and trip even when clocks are missing or differ, while PM/PK use the cutoff', async () => {
+test('one PG workbook sorts across dates even when clocks are missing or differ, while PM/PK use the cutoff', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'production-perodua-cutoff-'));
   const options = optionsFor(dir);
   const { app, engine, store } = await buildApp(options);
@@ -224,7 +234,7 @@ test('PG uses the printed date and trip even when clocks are missing or differ, 
       payload: { username: 'pilot', password: options.password } });
     const headers = { ...origin, cookie: String(login.headers['set-cookie']).split(';')[0] };
     const pdf = (pido: string, stamp: string, trip = 1) => sample(pido, trip).replace('25/11/2026 08:50 AM', stamp);
-    const form = multipart([pdf('PG1', '23/11/2026 08:00 AM'), pdf('PG5', '24/11/2026', 6),
+    const form = multipart([pdf('PG8', '23/11/2026 08:00 AM', 8), pdf('PG5', '24/11/2026', 6),
       pdf('PM1', '23/11/2026 12:00 PM'), pdf('001', '24/11/2026 07:59 AM'),
       pdf('PG4', '24/11/2026 99:99', 4), pdf('PG5', '24/11/2026 02:25 P', 5), pdf('PG5', '24/11/2026 14:25', 5)]);
     const uploaded = await app.inject({ method: 'POST', url: '/api/jobs', headers: { ...headers, 'content-type': form.type }, payload: form.payload });
@@ -236,10 +246,20 @@ test('PG uses the printed date and trip even when clocks are missing or differ, 
     const cards = (await app.inject({ url: `/api/jobs/${id}/saved-dates`, headers })).json().dates;
     assert.deepEqual(cards.map((entry: { date: string; family: string; order_count: number }) =>
       `${entry.date}|${entry.family}|${entry.order_count}`).sort(),
-      ['2026-11-23|PG|1', '2026-11-23|PM_PK|2', '2026-11-24|PG|3']);
+      ['2026-11-23|PG|4', '2026-11-23|PM_PK|2']);
     assert.equal(cards.every((entry: { date: string; filename: string }) => entry.filename.startsWith(entry.date.split('-').reverse().join('-'))), true);
-    const pg = cards.find((entry: { date: string; family: string }) => entry.date === '2026-11-24' && entry.family === 'PG');
-    assert.deepEqual(pg.documents.map((entry: { delivery_trip: number }) => entry.delivery_trip), [4, 5, 6]);
+    const pg = cards.find((entry: { family: string }) => entry.family === 'PG');
+    assert.deepEqual(pg.documents.map((entry: { delivery_trip: number }) => entry.delivery_trip), [4, 5, 6, 8]);
+    const complete = await app.inject({ method: 'POST', url: `/api/perodua/dates/${pg.id}/complete`, headers });
+    assert.equal(complete.statusCode, 200, complete.body);
+    const download = await app.inject({ url: `/api/perodua/dates/${pg.id}/workbook`, headers });
+    assert.equal(download.statusCode, 200, download.body);
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(download.rawPayload as never);
+    const sheet = book.worksheets[0];
+    assert.deepEqual([2, 3, 4, 5].map(row => sheet.getCell(`J${row}`).value), [4, 5, 6, 8]);
+    assert.equal((sheet.getCell('F2').value as Date).toISOString().slice(0, 10), '2026-11-24');
+    assert.equal((sheet.getCell('F5').value as Date).toISOString().slice(0, 10), '2026-11-23');
     assert.equal(store.db.prepare("SELECT count(*) AS n FROM perodua_documents WHERE pido='PG5'").get()!.n, 2);
   } finally { globalThis.fetch = oldFetch; await app.close(); await fs.rm(dir, { recursive: true, force: true }); }
 });

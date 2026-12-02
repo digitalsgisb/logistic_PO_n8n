@@ -37,10 +37,10 @@ class PeroduaCutoffTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'delivery date/time'):
             delivery_business_date({'delivery_date': '2026-11-24'})
 
-    def test_pg_uses_printed_date_and_trips_while_pm_pk_keep_cutoff(self):
+    def test_pg_combines_dates_by_trip_while_pm_pk_keep_cutoff(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
-            entries = [document('PG1', '2026-11-23', '12:00'), document('PG6', '2026-11-24', '04:10', 6),
+            entries = [document('PG8', '2026-11-23', '12:00', 8), document('PG6', '2026-11-24', '04:10', 6),
                        document('PG4', '2026-11-24', '12:20', 4), document('PG5', '2026-11-24', '02:25', 5),
                        document('PM1', '2026-11-23', '12:00'),
                        document('001', '2026-11-24', '07:59'), document('PM2', '2026-11-24', '08:00'),
@@ -50,8 +50,8 @@ class PeroduaCutoffTest(unittest.TestCase):
                                    date_action='save', batch_id='test', now=datetime(2035, 1, 1, tzinfo=timezone.utc))
             self.assertEqual(saved['status'], 'ready')
             counts = {(entry['date'], entry['family']): entry['order_count'] for entry in saved['dates']}
-            self.assertEqual(counts, {('2026-11-23', 'PG'): 1, ('2026-11-23', 'PM_PK'): 2,
-                                      ('2026-11-24', 'PG'): 3, ('2026-11-24', 'PM_PK'): 2})
+            self.assertEqual(counts, {('2026-11-23', 'PG'): 4, ('2026-11-23', 'PM_PK'): 2,
+                                      ('2026-11-24', 'PM_PK'): 2})
             for output in saved['outputs']:
                 stamp = output['date']['date'].split('-')
                 self.assertTrue(output['filename'].startswith(f'{stamp[2]}-{stamp[1]}-{stamp[0]}_PERODUA_'))
@@ -64,23 +64,25 @@ class PeroduaCutoffTest(unittest.TestCase):
                 self.assertEqual(book.active['L3'].value.strftime('%H:%M'), '07:59')
             finally:
                 book.close()
-            pg = next(output for output in saved['outputs'] if output['date']['date'] == '2026-11-24' and output['date']['family'] == 'PG')
+            pg = next(output for output in saved['outputs'] if output['date']['family'] == 'PG')
             book = load_workbook(pg['path'])
             try:
-                self.assertEqual([cell.value for cell in book.active['J'][1:]], [4, 5, 6])
+                self.assertEqual([cell.value for cell in book.active['J'][1:]], [4, 5, 6, 8])
+                self.assertEqual(book.active['F2'].value.date().isoformat(), '2026-11-24')
+                self.assertEqual(book.active['F5'].value.date().isoformat(), '2026-11-23')
             finally:
                 book.close()
             self.assertEqual({(entry['family'], entry['date_basis']) for entry in load_ledger(root)['dates']},
-                             {('PG', 'printed_delivery_date'), ('PM_PK', 'delivery_cutoff_08')})
+                             {('PG', 'earliest_delivery_date'), ('PM_PK', 'delivery_cutoff_08')})
 
-    def test_append_pg_uses_printed_date_for_new_and_existing_batches(self):
-        for date_basis in ('printed_delivery_date', 'delivery_cutoff_08'):
+    def test_append_pg_accepts_different_dates_for_new_and_existing_batches(self):
+        for date_basis in ('earliest_delivery_date', 'printed_delivery_date', 'delivery_cutoff_08'):
             with self.subTest(date_basis=date_basis), tempfile.TemporaryDirectory() as folder:
                 root = Path(folder)
                 first = document('PG4', '2026-11-24', '12:20', 4)
                 same_day = document('PG5', '2026-11-24', '02:25', 5)
-                next_day = document('PG6', '2026-11-25', '04:10', 6)
-                save_ledger(root, {'documents': [first, same_day, next_day]})
+                other_day = document('PG3', '2026-11-25', '04:10', 3)
+                save_ledger(root, {'documents': [first, same_day, other_day]})
                 saved = generate_saved(root, root / 'unused.json', [first['key']], date_action='save', save_date='2026-11-24')
                 identity = saved['date']['id']
                 ledger = load_ledger(root)
@@ -88,10 +90,22 @@ class PeroduaCutoffTest(unittest.TestCase):
                 save_ledger(root, ledger)
                 appended = generate_saved(root, root / 'unused.json', [same_day['key']], date_action='save', save_id=identity)
                 self.assertEqual(appended['date']['order_numbers'], ['PG4', 'PG5'])
-                before_reject = load_ledger(root)
-                with self.assertRaisesRegex(ValueError, 'printed PG delivery date'):
-                    generate_saved(root, root / 'unused.json', [next_day['key']], date_action='save', save_id=identity)
-                self.assertEqual(load_ledger(root), before_reject)
+                merged = generate_saved(root, root / 'unused.json', [other_day['key']], date_action='save', save_id=identity)
+                self.assertEqual(merged['date']['order_numbers'], ['PG3', 'PG4', 'PG5'])
+                self.assertEqual(len(load_ledger(root)['dates']), 1)
+
+    def test_pg_retry_reuses_the_batch_when_an_earlier_date_is_added(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            later = document('PG2', '2026-11-25', '', 2)
+            earlier = document('PG5', '2026-11-24', '', 5)
+            save_ledger(root, {'documents': [later, earlier]})
+            saved = generate_saved(root, root / 'unused.json', [later['key']], date_action='save', batch_id='retry')
+            retried = generate_saved(root, root / 'unused.json', [earlier['key']], date_action='save', batch_id='retry')
+            self.assertEqual(retried['date']['id'], saved['date']['id'])
+            self.assertEqual(retried['date']['date'], '2026-11-24')
+            self.assertEqual(retried['date']['order_numbers'], ['PG2', 'PG5'])
+            self.assertEqual(len(load_ledger(root)['dates']), 1)
 
     def test_pg_resolves_older_document_keys_after_clock_or_trip_metadata_changes(self):
         with tempfile.TemporaryDirectory() as folder:

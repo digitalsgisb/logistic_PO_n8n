@@ -19,7 +19,7 @@ HEADERS = [
 WIDTHS = [13, 13, 16, 17, 15, 19, 21, 16, 20, 48, 16, 17, 12]
 PG_HEADERS = ["SO.NO", "DO GC ERP", "DO SG ERP", "SERIAL NO", "PDIO NO", "DATE", "MODEL", "DESCRIPTION", "QTY", "TRIP"]
 PG_WIDTHS = [14, 17, 17, 17, 21, 16, 16, 24, 15, 12]
-LAYOUT_VERSION = 13
+LAYOUT_VERSION = 15
 
 
 def malaysia_today():
@@ -69,7 +69,9 @@ def build_rows(data, models, last_used, increment_mode="Once per PDF", today=Non
     pido = str(data["PIDO"]).strip()
     if not pido:
         raise ValueError("PIDO is missing.")
-    destination = "1045(SDY)" if pido[0].isalpha() else "1047(PK)"
+    destination = None
+    if pido_family(pido) != "PM":
+        destination = "1045(SDY)" if pido[0].isalpha() else "1047(PK)"
     current_date = today or malaysia_today()
     delivery_date = datetime.strptime(data["delivery_date"], "%Y-%m-%d").date()
     delivery_time = datetime.strptime(data["delivery_time"], "%H:%M").time()
@@ -148,6 +150,22 @@ def _write_sheet(wb, title, rows, pg=False):
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     from openpyxl.utils import get_column_letter
     headers, widths = (PG_HEADERS, PG_WIDTHS) if pg else (HEADERS, WIDTHS)
+    if not pg and rows and all(pido_family(row[HEADERS.index('PIDO Number')]) == 'PM' for row in rows):
+        destination = HEADERS.index('Destination')
+        headers = headers[:destination] + headers[destination + 1:]
+        widths = widths[:destination] + widths[destination + 1:]
+        rows = [row[:destination] + row[destination + 1:] for row in rows]
+    columns = {name: index for index, name in enumerate(headers)}
+    if pg:
+        formats = {'PDIO NO': '@', 'DATE': 'dd/mm/yyyy', 'QTY': '#,##0', 'TRIP': '0'}
+        description = 'DESCRIPTION'
+        merge_headers = ('DATE',)
+    else:
+        formats = {'SUGI No': '0', 'GC No': '0', 'Current Date': 'dd/mm/yyyy', 'Serial No.': '@',
+                   'PIDO Number': '@', 'Delivery Date': 'dd/mm/yyyy', 'Total Qty': '#,##0',
+                   'Delivery Time': 'hh:mm', 'TRIP': '0'}
+        description = 'Part Name'
+        merge_headers = ('Current Date', 'Destination', 'Delivery Date')
     sheet = wb.create_sheet(title)
     sheet.sheet_view.showGridLines = False
     sheet.append(headers)
@@ -169,22 +187,9 @@ def _write_sheet(wb, title, rows, pg=False):
                 cell.data_type = 's'
             if cell.row % 2 == 0:
                 cell.fill = PatternFill('solid', fgColor='EDF3F8')
-        if pg:
-            row[4].number_format = '@'
-            row[5].number_format = 'dd/mm/yyyy'
-            row[7].alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
-            row[8].number_format = '#,##0'
-            row[9].number_format = '0'
-        else:
-            for index in (0, 1, 10):
-                row[index].number_format = '0' if index in (0, 1) else '#,##0'
-            for index in (2, 7):
-                row[index].number_format = 'dd/mm/yyyy'
-            row[3].number_format = '@'
-            row[6].number_format = '@'
-            row[9].alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
-            row[11].number_format = 'hh:mm'
-            row[12].number_format = '0'
+        for name, number_format in formats.items():
+            row[columns[name]].number_format = number_format
+        row[columns[description]].alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
     edge = Side(style='thin', color='000000')
     grid = Border(left=edge, right=edge, top=edge, bottom=edge)
     for row in sheet.iter_rows():
@@ -209,8 +214,7 @@ def _write_sheet(wb, title, rows, pg=False):
                         sheet.cell(row_number, column).fill = PatternFill('solid', fgColor='FFFFFF')
                     sheet.cell(start, column).alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
             start = end + 1
-    # PG dates merge across POs sharing a delivery date; PM keeps its existing layout.
-    for column in ((6,) if pg else (3, 6, 8)):
+    for column in (columns[name] + 1 for name in merge_headers if name in columns):
         start = 2
         while start <= sheet.max_row:
             value = sheet.cell(start, column).value

@@ -26,9 +26,9 @@ class ModelNoTest(unittest.TestCase):
                         self.assertNotIn('Qty per Box', headers)
                         self.assertNotIn('Total Box', headers)
                         self.assertEqual(headers[-3:], ['Total Qty', 'Delivery Time', 'TRIP'])
-                        self.assertEqual(sheet['K2'].value, qty * boxes)
-                        self.assertEqual(sheet['L2'].value.strftime('%H:%M'), '08:50')
-                        self.assertEqual(sheet['M2'].value, 3)
+                        self.assertEqual(sheet.cell(2, headers.index('Total Qty') + 1).value, qty * boxes)
+                        self.assertEqual(sheet.cell(2, headers.index('Delivery Time') + 1).value.strftime('%H:%M'), '08:50')
+                        self.assertEqual(sheet.cell(2, headers.index('TRIP') + 1).value, 3)
                     finally:
                         book.close()
 
@@ -44,8 +44,9 @@ class ModelNoTest(unittest.TestCase):
                 book = load_workbook(BytesIO(workbook_bytes(rows)))
                 try:
                     self.assertEqual(book.active['E2'].value, 'GC G01')
-                    self.assertEqual(book.active['G2'].value, pido)
-                    self.assertEqual(book.active['I2'].value, 'D66B')
+                    pido_cell, model_cell = ('F2', 'H2') if pido.startswith('PM') else ('G2', 'I2')
+                    self.assertEqual(book.active[pido_cell].value, pido)
+                    self.assertEqual(book.active[model_cell].value, 'D66B')
                 finally:
                     book.close()
         for back, part, pido in [('GC G01', '64770-BZ060-C0', '00123'),
@@ -75,22 +76,22 @@ class ModelNoTest(unittest.TestCase):
             self.assertEqual(headers.count('Back No'), 1)
             self.assertNotIn('Model', headers)
             self.assertNotIn('Model Code', headers)
-            self.assertEqual(headers[4:], ['Back No', 'Destination', 'PIDO Number', 'Delivery Date',
+            self.assertEqual(headers[4:], ['Back No', 'PIDO Number', 'Delivery Date',
                                           'Model No', 'Part Name', 'Total Qty', 'Delivery Time', 'TRIP'])
             self.assertEqual(sheet['E2'].value, 'GCI011')
-            self.assertEqual(sheet['G2'].value, 'PM1')
-            self.assertEqual(sheet['H2'].value.date().isoformat(), '2026-11-18')
-            self.assertEqual(sheet['I2'].value, 'no model')
-            self.assertEqual(sheet['J2'].value, 'CARPET FLOOR')
-            self.assertEqual(sheet['K2'].value, 60)
-            self.assertEqual(sheet['L2'].value.strftime('%H:%M'), '04:55')
-            self.assertEqual(sheet['L2'].number_format, 'hh:mm')
-            self.assertEqual(sheet['M1'].value, 'TRIP')
-            self.assertEqual(sheet['M2'].value, 4)
-            self.assertEqual(sheet['M2'].number_format, '0')
-            self.assertEqual(sheet['K2'].number_format, '#,##0')
-            self.assertEqual(sheet.auto_filter.ref, 'A1:M2')
-            self.assertIn('$M$2', str(sheet.print_area))
+            self.assertEqual(sheet['F2'].value, 'PM1')
+            self.assertEqual(sheet['G2'].value.date().isoformat(), '2026-11-18')
+            self.assertEqual(sheet['H2'].value, 'no model')
+            self.assertEqual(sheet['I2'].value, 'CARPET FLOOR')
+            self.assertEqual(sheet['J2'].value, 60)
+            self.assertEqual(sheet['K2'].value.strftime('%H:%M'), '04:55')
+            self.assertEqual(sheet['K2'].number_format, 'hh:mm')
+            self.assertEqual(sheet['L1'].value, 'TRIP')
+            self.assertEqual(sheet['L2'].value, 4)
+            self.assertEqual(sheet['L2'].number_format, '0')
+            self.assertEqual(sheet['J2'].number_format, '#,##0')
+            self.assertEqual(sheet.auto_filter.ref, 'A1:L2')
+            self.assertIn('$L$2', str(sheet.print_area))
             for row in sheet:
                 for cell in row:
                     self.assertEqual(cell.alignment.horizontal, 'center')

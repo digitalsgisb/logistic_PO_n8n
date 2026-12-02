@@ -1,5 +1,5 @@
 """Ordering and trip summaries shared by first exports and reopened dates."""
-from perodua_rules import pido_family, pido_key, item_number, pm_group
+from perodua_rules import pido_family, pido_key, item_number
 
 
 def delivery_trip(data):
@@ -12,31 +12,25 @@ def trip_key(data):
 
 
 def ordered_items(documents):
-    """Dates ascend; PG uses trips/No; PM seeds each Back No with its smallest PIDO."""
+    """PG sorts by trip, PM by PIDO, and PK by date and trip."""
+    pg, pm, remaining = [], [], []
+    for entry in documents:
+        family = pido_family(entry['data']['PIDO'])
+        if family == 'PG':
+            pg.append(entry)
+        elif family == 'PM':
+            pm.append(entry)
+        else:
+            remaining.append(entry)
+    pg.sort(key=lambda entry: (trip_key(entry['data']), entry['data']['delivery_date'],
+                               pido_key(entry['data']['PIDO']), entry['key']))
+    pm.sort(key=lambda entry: (pido_key(entry['data']['PIDO']), entry['data']['delivery_date'],
+                               trip_key(entry['data']), entry['key']))
+    remaining.sort(key=lambda entry: (entry['data']['delivery_date'], trip_key(entry['data']),
+                                      entry['data'].get('delivery_time', ''), pido_key(entry['data']['PIDO']), entry['key']))
     result = []
-    for day in sorted({entry['data']['delivery_date'] for entry in documents}):
-        today = [entry for entry in documents if entry['data']['delivery_date'] == day]
-        pg = [entry for entry in today if pido_family(entry['data']['PIDO']) == 'PG']
-        pg.sort(key=lambda entry: (trip_key(entry['data']), pido_key(entry['data']['PIDO']), entry['key']))
-        for entry in pg:
-            result.extend((entry, item) for item in sorted(entry['data'].get('Item', []), key=item_number))
-        groups = {}
-        for entry in today:
-            if pido_family(entry['data']['PIDO']) != 'PM':
-                continue
-            for item in entry['data'].get('Item', []):
-                groups.setdefault(pm_group(entry['data'], item), []).append((entry, item))
-        anchors = lambda group: (min(pido_key(entry['data']['PIDO']) for entry, _ in groups[group]), group)
-        for group in sorted(groups, key=anchors):
-            seed = min(pido_key(entry['data']['PIDO']) for entry, _ in groups[group])
-            result.extend(sorted(groups[group], key=lambda pair: (
-                0 if pido_key(pair[0]['data']['PIDO']) == seed else 1,
-                trip_key(pair[0]['data']), pido_key(pair[0]['data']['PIDO']), pair[0]['key'])))
-        other = [entry for entry in today if pido_family(entry['data']['PIDO']) not in ('PG', 'PM')]
-        other.sort(key=lambda entry: (trip_key(entry['data']), entry['data'].get('delivery_time', ''),
-                                      pido_key(entry['data']['PIDO']), entry['key']))
-        for entry in other:
-            result.extend((entry, item) for item in sorted(entry['data'].get('Item', []), key=item_number))
+    for entry in pg + pm + remaining:
+        result.extend((entry, item) for item in sorted(entry['data'].get('Item', []), key=item_number))
     return result
 
 

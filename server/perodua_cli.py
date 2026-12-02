@@ -12,7 +12,7 @@ from perodua_ordering import order_documents, trip_summary
 from perodua_dates import operate_date, ensure_dates
 from export_filenames import save_unique_workbook
 from perodua_rules import pido_family, saved_family
-from perodua_business_date import batch_delivery_date
+from perodua_business_date import delivery_business_date
 from perodua_storage import load_ledger, save_ledger, configure_database, database_path
 
 MALAYSIA = timezone(timedelta(hours=8))
@@ -104,28 +104,30 @@ def generate_saved(state_dir, settings_path, document_keys=None, document_jsons=
         if not families or any(family not in ('PG', 'PM', 'PK') for family in families):
             raise ValueError('Perodua PIDO must start with PG/PM or contain only digits for PK.')
         batch = batch_id or uuid4().hex
-        saved = []
+        pg = []
         by_day = {}
         for entry in selected:
             data = entry['data']
-            day = batch_delivery_date(data, pido_family(data['PIDO']))
-            by_day.setdefault(day, []).append(entry)
-        if save_date and any(day != save_date for day in by_day):
+            family = pido_family(data['PIDO'])
+            if family == 'PG':
+                pg.append(entry)
+            else:
+                by_day.setdefault(delivery_business_date(data), []).append((family, entry['key']))
+        groups = [(day, saved_family(family for family, _ in members), [key for _, key in members])
+                  for day, members in by_day.items()]
+        if pg:
+            day = min(entry['data']['delivery_date'] for entry in pg)
+            groups.append((day, 'PG', [entry['key'] for entry in pg]))
+        if save_date and any(day != save_date for day, _, _ in groups):
             raise ValueError('The selected date does not match the Perodua batch date.')
-        for day, daily in sorted(by_day.items()):
-            daily_families = {pido_family(entry['data']['PIDO']) for entry in daily}
-            groups = [('PG', {'PG'})] if 'PG' in daily_families else []
-            compatible = daily_families & {'PM', 'PK'}
-            if compatible:
-                groups.append((saved_family(compatible), compatible))
-            for family, members in groups:
-                family_keys = [entry['key'] for entry in daily if pido_family(entry['data']['PIDO']) in members]
-                identity = batch + '_' + day + '_' + family
-                value = operate_date(ledger, state_dir, settings_path, family_keys, serials, day, 'save',
-                                     now, export_saved, save_ledger, new_id=identity, family=family)
-                if value['status'] != 'ready':
-                    return value
-                saved.append(value)
+        saved = []
+        for day, family, family_keys in sorted(groups):
+            identity = f'{batch}_PG' if family == 'PG' else f'{batch}_{day}_{family}'
+            value = operate_date(ledger, state_dir, settings_path, family_keys, serials, day, 'save',
+                                 now, export_saved, save_ledger, new_id=identity, family=family)
+            if value['status'] != 'ready':
+                return value
+            saved.append(value)
         return {**saved[0], 'dates': [value['date'] for value in saved], 'outputs': saved}
     result = {'status': 'review', 'pido': 'Combined', 'json_path': str(database_path(state_dir).resolve())}
     return export_saved(ledger, state_dir, settings_path, list(dict.fromkeys(keys)), result, now, serials)

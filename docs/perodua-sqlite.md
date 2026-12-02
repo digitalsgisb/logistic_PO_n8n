@@ -61,14 +61,15 @@ Perodua-only batches do not invoke n8n. Retries reuse parsed Perodua JSON and do
 not create another export for already saved entries.
 
 Perodua batches save automatically with blank number fields. PG uses its 10-column
-format. PM and numeric-only PK use the same 13-column format and may share a batch
-and Delivery worksheet. Mixed cards display PERODUA PM & PK; mixed Excel names use
+format. PM-only workbooks use 12 columns. PK and combined PM/PK workbooks use 13
+columns, with Destination filled for PK. PM and PK can share a Delivery worksheet.
+Mixed cards display PERODUA PM & PK. Mixed Excel names use
 `DD-MM-YYYY_PERODUA_PM_PK_PO.xlsx`. PG stays separate. Reopen a completed entry
 before adding POs. Same-date batches have separate IDs/files; repeated filenames
 receive `(1)`, `(2)`, and so on. PO membership is deduplicated within a batch.
 
-PM groups by Back No and uses destination 1045(SDY). PK sorts by trip and uses
-destination 1047(PK). Both map Back No `GC G01` with middle part code `BZ460`
+PM sorts by increasing PIDO Number across each workbook. PK sorts by delivery
+date and trip and uses destination 1047(PK). Both map Back No `GC G01` with middle part code `BZ460`
 to `D66B`. Every D66B match uses `D66B` in Excel. Model conditions live in
 `server/perodua-models.json`. PM/PK calculate the Total Qty column as Qty per
 Box × Total Box. Delivery Time and TRIP are the final columns.
@@ -110,11 +111,12 @@ same-date batches, version retention and deletion authorization.
 
 ## Perodua batch dates
 
-PG uses the printed PDF delivery date for the history card and filename. PG POs
-on that date share a batch when uploaded together and sort by Delivery Trip.
-PG can use the printed date with a missing or incomplete clock. Matching PG POs
-use the printed trip regardless of the clock. POs without a trip follow the
-numbered trips.
+PG POs uploaded together share one batch and one Excel workbook across delivery
+dates. Excel and the history card list POs in numeric Delivery Trip order. For
+equal trip numbers, the earlier date comes first. POs without a trip follow the
+numbered trips. Excel keeps the printed date for each PO. The earliest printed
+date supplies the history card date and filename for new PG batches. A missing
+or incomplete delivery time does not affect PG grouping or ordering.
 
 PM and PK can share a batch and use the printed delivery date and time in Malaysia
 local time. Deliveries before 08:00 go to the previous calendar day. Deliveries
@@ -122,10 +124,11 @@ at 08:00 and later keep the printed date. For example, a PM or PK delivery on
 24/11 at 07:59 goes in the 23/11 batch. Its Excel row keeps the original delivery
 date and time, and the Current Date column shows when Excel was generated.
 
-When adding POs, match the batch date using the rule for the batch's family.
-Reopening, completing and regenerating existing entries preserves their assigned
-dates. Start a new batch with any previously split PG PDFs to group them by their
-printed dates. The existing batch JSON payload stores `date_basis`.
+Adding POs to a PG batch accepts any printed delivery date. PM/PK additions match
+the cutoff date of the target batch. Reopening, completing and regenerating an
+entry preserves its assigned date. Previously split PG PDFs can be uploaded
+together as a new batch to produce a combined workbook. The existing batch JSON
+payload stores `date_basis`.
 
 ## Company logo filters
 

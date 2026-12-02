@@ -106,7 +106,7 @@ class PgPmExportTest(unittest.TestCase):
         finally:
             book.close()
 
-    def test_pg_date_merges_across_pidolist_but_not_across_different_dates(self):
+    def test_pg_date_cells_follow_trip_order_and_only_merge_adjacent_dates(self):
         entries = [document('PG1', 1, [item(), item('GCI005', 'BZ020', number=2)]),
                    document('PG2', 2, [item()]),
                    document('PG3', 1, [item(), item('GCI014', 'BY330', number=2)], day='2026-11-26')]
@@ -115,31 +115,32 @@ class PgPmExportTest(unittest.TestCase):
         try:
             sheet = book.active
             merged_dates = {str(value) for value in sheet.merged_cells.ranges if value.min_col == 6}
-            self.assertEqual(merged_dates, {'F2:F4', 'F5:F6'})
+            self.assertEqual(merged_dates, {'F2:F3', 'F4:F5'})
             self.assertEqual(sheet['F2'].value.date().isoformat(), '2026-11-25')
-            self.assertEqual(sheet['F5'].value.date().isoformat(), '2026-11-26')
-            self.assertEqual([sheet[f'E{row}'].value for row in range(2, 7)], ['PG1', None, 'PG2', 'PG3', None])
+            self.assertEqual(sheet['F4'].value.date().isoformat(), '2026-11-26')
+            self.assertEqual(sheet['F6'].value.date().isoformat(), '2026-11-25')
+            self.assertEqual([sheet[f'E{row}'].value for row in range(2, 7)], ['PG1', None, 'PG3', None, 'PG2'])
             self.assertEqual([sheet[f'I{row}'].value for row in range(2, 7)], [60] * 5)
             self.assertEqual(sheet['F2'].alignment.horizontal, 'center')
             self.assertEqual(sheet['F2'].alignment.vertical, 'center')
             self.assertEqual(sheet['F2'].border.top.style, 'thin')
-            self.assertEqual(sheet['F4'].border.bottom.style, 'thin')
+            self.assertEqual(sheet['F3'].border.bottom.style, 'thin')
         finally:
             book.close()
 
-    def test_pm_smallest_pido_seeds_back_no_group_before_remaining_trips(self):
+    def test_pm_sorts_by_increasing_pido_across_dates_and_back_numbers(self):
         entries = [document('PM10', 1, [item('GC602', 'BZ060', 'COVER')]),
                    document('PM11', 2, [item('GC 501', 'BZU90', 'DIFFERENT PART NAME')]),
                    document('PM12', 1, [item('GC201', 'BZF50', 'CARPET')]),
                    document('PM13', 3, [item('GC602', 'BZ060', 'COVER')]),
-                   document('PM2', 3, [item('GC501', 'BZU90', 'CARPET')])]
+                   document('PM2', 3, [item('GC501', 'BZU90', 'CARPET')], day='2026-11-26')]
         ordered = order_documents(entries)
-        self.assertEqual([row['data']['PIDO'] for row in ordered], ['PM2', 'PM11', 'PM10', 'PM13', 'PM12'])
+        self.assertEqual([row['data']['PIDO'] for row in ordered], ['PM2', 'PM10', 'PM11', 'PM12', 'PM13'])
         pm, pg, serials, _ = build_export_rows(entries, ['100', '200', 'PG300'], date(2026, 11, 25))
         self.assertEqual(pg, [])
-        self.assertEqual([row[12] for row in pm], [3, 2, 1, 3, 1])
-        self.assertEqual([row[6] for row in pm], ['PM2', 'PM11', 'PM10', 'PM13', 'PM12'])
-        self.assertEqual([row[8] for row in pm], ['D27A', 'D27A', 'D66B', 'D66B', 'D38L'])
+        self.assertEqual([row[12] for row in pm], [3, 1, 2, 1, 3])
+        self.assertEqual([row[6] for row in pm], ['PM2', 'PM10', 'PM11', 'PM12', 'PM13'])
+        self.assertEqual([row[8] for row in pm], ['D27A', 'D66B', 'D27A', 'D38L', 'D66B'])
         self.assertEqual([row[0] for row in pm], [100, 101, 102, 103, 104])
         self.assertEqual([row[3] for row in pm], ['PG300', 'PG301', 'PG302', 'PG303', 'PG304'])
         self.assertEqual(serials, ['104', '204', 'PG304'])
@@ -152,12 +153,12 @@ class PgPmExportTest(unittest.TestCase):
             self.assertEqual(book.sheetnames, ['PG', 'PM'])
             self.assertEqual(book['PG']['E2'].value, 'PG1')
             self.assertIsNone(book['PG']['A2'].value)
-            self.assertEqual(book['PM']['G2'].value, 'PM1')
+            self.assertEqual(book['PM']['F2'].value, 'PM1')
             self.assertEqual(book['PM']['A2'].value, 100)
-            self.assertEqual(book['PM']['I2'].value, 'D27A')
-            self.assertEqual(book['PM'].max_column, 13)
-            self.assertEqual(book['PM']['M1'].value, 'TRIP')
-            self.assertEqual(book['PM']['M2'].value, 1)
+            self.assertEqual(book['PM']['H2'].value, 'D27A')
+            self.assertEqual(book['PM'].max_column, 12)
+            self.assertEqual(book['PM']['L1'].value, 'TRIP')
+            self.assertEqual(book['PM']['L2'].value, 1)
         finally:
             book.close()
 

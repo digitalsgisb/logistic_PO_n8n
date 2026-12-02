@@ -44,8 +44,3 @@ def pido_key(value):
 def item_number(item):
     value = item.get('number')
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else float('inf')
-
-
-def pm_group(data, item):
-    """PM groups use Back No, ignoring whitespace and case."""
-    return (normalize_back_no(item.get('back_no')),)
