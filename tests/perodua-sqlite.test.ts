@@ -213,7 +213,7 @@ test('same-date Perodua batches stay separate, PM accepts PK, and incompatible t
   } finally { globalThis.fetch = oldFetch; await app.close(); await fs.rm(dir, { recursive: true, force: true }); }
 });
 
-test('uploaded PDF delivery timestamps determine the cutoff cards and filenames independently of upload time', async () => {
+test('PG cards use the printed date and trip order while PM/PK cards use the cutoff date', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'production-perodua-cutoff-'));
   const options = optionsFor(dir);
   const { app, engine, store } = await buildApp(options);
@@ -223,9 +223,10 @@ test('uploaded PDF delivery timestamps determine the cutoff cards and filenames 
     const login = await app.inject({ method: 'POST', url: '/api/login', headers: origin,
       payload: { username: 'pilot', password: options.password } });
     const headers = { ...origin, cookie: String(login.headers['set-cookie']).split(';')[0] };
-    const pdf = (pido: string, stamp: string) => sample(pido).replace('25/11/2026 08:50 AM', stamp);
-    const form = multipart([pdf('PG1', '23/11/2026 08:00 AM'), pdf('PG2', '24/11/2026 07:59 AM'),
-      pdf('PM1', '23/11/2026 12:00 PM'), pdf('001', '24/11/2026 07:59 AM'), pdf('PG3', '24/11/2026 08:00 AM')]);
+    const pdf = (pido: string, stamp: string, trip = 1) => sample(pido, trip).replace('25/11/2026 08:50 AM', stamp);
+    const form = multipart([pdf('PG1', '23/11/2026 08:00 AM'), pdf('PG6', '24/11/2026 04:10 P', 6),
+      pdf('PM1', '23/11/2026 12:00 PM'), pdf('001', '24/11/2026 07:59 AM'),
+      pdf('PG4', '24/11/2026 12:20 P', 4), pdf('PG5', '24/11/2026 02:25 P', 5)]);
     const uploaded = await app.inject({ method: 'POST', url: '/api/jobs', headers: { ...headers, 'content-type': form.type }, payload: form.payload });
     assert.equal(uploaded.statusCode, 202, uploaded.body);
     const id = uploaded.json().id;
@@ -235,9 +236,9 @@ test('uploaded PDF delivery timestamps determine the cutoff cards and filenames 
     const cards = (await app.inject({ url: `/api/jobs/${id}/saved-dates`, headers })).json().dates;
     assert.deepEqual(cards.map((entry: { date: string; family: string; order_count: number }) =>
       `${entry.date}|${entry.family}|${entry.order_count}`).sort(),
-      ['2026-11-23|PG|2', '2026-11-23|PM_PK|2', '2026-11-24|PG|1']);
+      ['2026-11-23|PG|1', '2026-11-23|PM_PK|2', '2026-11-24|PG|3']);
     assert.equal(cards.every((entry: { date: string; filename: string }) => entry.filename.startsWith(entry.date.split('-').reverse().join('-'))), true);
-    assert.equal(store.db.prepare("SELECT delivery_date,delivery_time FROM perodua_documents WHERE pido='PG2'").get()!.delivery_date, '2026-11-24');
-    assert.equal(store.db.prepare("SELECT delivery_date,delivery_time FROM perodua_documents WHERE pido='PG2'").get()!.delivery_time, '07:59');
+    const pg = cards.find((entry: { date: string; family: string }) => entry.date === '2026-11-24' && entry.family === 'PG');
+    assert.deepEqual(pg.documents.map((entry: { delivery_trip: number }) => entry.delivery_trip), [4, 5, 6]);
   } finally { globalThis.fetch = oldFetch; await app.close(); await fs.rm(dir, { recursive: true, force: true }); }
 });

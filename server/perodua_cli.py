@@ -12,7 +12,7 @@ from perodua_ordering import order_documents, trip_summary
 from perodua_dates import operate_date, ensure_dates
 from export_filenames import save_unique_workbook
 from perodua_rules import pido_family, saved_family
-from perodua_business_date import delivery_business_date
+from perodua_business_date import batch_delivery_date
 from perodua_storage import load_ledger, save_ledger, configure_database, database_path
 
 MALAYSIA = timezone(timedelta(hours=8))
@@ -80,11 +80,14 @@ def generate_saved(state_dir, settings_path, document_keys=None, document_jsons=
             raise ValueError('Perodua PIDO must start with PG/PM or contain only digits for PK.')
         batch = batch_id or uuid4().hex
         saved = []
-        days = sorted({delivery_business_date(entry['data']) for entry in selected})
-        if save_date and any(day != save_date for day in days):
-            raise ValueError('The selected date does not match the PDF delivery date/time under the 08:00 cutoff.')
-        for day in days:
-            daily = [entry for entry in selected if delivery_business_date(entry['data']) == day]
+        by_day = {}
+        for entry in selected:
+            data = entry['data']
+            day = batch_delivery_date(data, pido_family(data['PIDO']))
+            by_day.setdefault(day, []).append(entry)
+        if save_date and any(day != save_date for day in by_day):
+            raise ValueError('The selected date does not match the Perodua batch date.')
+        for day, daily in sorted(by_day.items()):
             daily_families = {pido_family(entry['data']['PIDO']) for entry in daily}
             groups = [('PG', {'PG'})] if 'PG' in daily_families else []
             compatible = daily_families & {'PM', 'PK'}
