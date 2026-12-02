@@ -86,9 +86,9 @@ and section keys are retained so existing browser sessions can resume.
 
 Perodua routes use `/api/perodua`; the current-job review uses
 `GET /api/jobs/:id/saved-dates`. Existing production login protects all routes.
-Operators can process and complete entries; individual deletion and Clear history
-require administrator access. Clear history removes both companies' PO history,
-but retains accounts and sessions. Toyota's internal callbacks still require the
+Operators can process, complete, and delete individual entries in **Orders by date**.
+Administrators can use **Clear history** to remove both companies' PO history while
+retaining accounts and sessions. Toyota's internal callbacks require the
 existing service secret and remain inaccessible through the public nginx proxy.
 
 ## Runtime and checks

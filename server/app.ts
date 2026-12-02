@@ -221,7 +221,8 @@ export async function buildApp(options = config) {
   });
   app.post<{ Params: { date: string } }>('/api/perodua/dates/:date/complete', req => engine.setPeroduaDate(req.params.date, true));
   app.post<{ Params: { date: string } }>('/api/perodua/dates/:date/reopen', req => engine.setPeroduaDate(req.params.date, false));
-  app.delete<{ Params: { date: string } }>('/api/perodua/dates/:date', req => { admin(req as typeof req & AuthenticatedRequest); return engine.deleteSavedDate('PERODUA', req.params.date); });
+  app.delete<{ Params: { date: string } }>('/api/perodua/dates/:date', req =>
+    engine.deleteSavedDate('PERODUA', req.params.date));
   app.get<{ Params: { date: string } }>('/api/perodua/dates/:date/workbook', async (req, reply) => {
     const review = await peroduaReview(options.dataDir, settingsFile);
     const date = resolvePeroduaDate(review.dates, req.params.date);
@@ -341,7 +342,8 @@ export async function buildApp(options = config) {
   app.post<{ Params: { date: string } }>('/api/dispatch-dates/:date/reopen', async (req) =>
     engine.ledger.publicEntry(await engine.ledger.setComplete(req.params.date, false)),
   );
-  app.delete<{ Params: { date: string } }>('/api/dispatch-dates/:date', req => { admin(req as typeof req & AuthenticatedRequest); return engine.deleteSavedDate('TOYOTA', req.params.date); });
+  app.delete<{ Params: { date: string } }>('/api/dispatch-dates/:date', req =>
+    engine.deleteSavedDate('TOYOTA', req.params.date));
   app.delete('/api/history', async (req) => {
     admin(req as typeof req & AuthenticatedRequest);
     return { ok: true, ...(await engine.clearHistory()) };

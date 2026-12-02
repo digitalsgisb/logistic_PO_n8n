@@ -178,7 +178,7 @@ test('mixed uploads keep Toyota on authenticated n8n callbacks and save Perodua 
   } finally { globalThis.fetch = oldFetch; await app.close(); await fs.rm(dir, { recursive: true, force: true }); }
 });
 
-test('same-date Perodua batches stay separate, PM accepts PK, and incompatible types notify once behind authentication', async () => {
+test('operators can delete individual saved dates while same-date batches and Clear history stay separate', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'production-perodua-batches-'));
   const options = optionsFor(dir);
   const { app, engine, store } = await buildApp(options);
@@ -218,8 +218,24 @@ test('same-date Perodua batches stay separate, PM accepts PK, and incompatible t
     assert.equal(blocked.results.length, 0);
     assert.equal(blocked.files.some((file: { error?: string }) => file.error), false);
     assert.equal(store.db.prepare('SELECT count(*) AS n FROM perodua_batches').get()!.n, 2);
-    assert.equal((await app.inject({ method: 'DELETE', url: `/api/perodua/dates/${mixed.id}`, headers })).statusCode, 403);
+    const peroduaUrl = `/api/perodua/dates/${mixed.id}`;
+    await engine.ledger.ingest(assemble([pageFor(orders[0])]).orders);
+    const toyotaUrl = '/api/dispatch-dates/2026-09-03';
+    for (const url of [peroduaUrl, toyotaUrl]) {
+      assert.equal((await app.inject({ method: 'DELETE', url, headers: origin })).statusCode, 401);
+      assert.equal((await app.inject({ method: 'DELETE', url, headers: { cookie: headers.cookie } })).statusCode, 403);
+    }
     assert.equal((await app.inject({ method: 'DELETE', url: '/api/history', headers })).statusCode, 403);
+    const removedPerodua = await app.inject({ method: 'DELETE', url: peroduaUrl, headers });
+    assert.equal(removedPerodua.statusCode, 200, removedPerodua.body);
+    const remaining = (await app.inject({ url: '/api/perodua', headers })).json().dates;
+    assert.deepEqual(remaining.map((entry: { id: string }) => entry.id), [secondCard.id]);
+    assert.equal(remaining[0].order_count, 2);
+    assert.ok(store.getDate('2026-09-03'));
+    const removedToyota = await app.inject({ method: 'DELETE', url: toyotaUrl, headers });
+    assert.equal(removedToyota.statusCode, 200, removedToyota.body);
+    assert.equal(store.allDates().length, 0);
+    assert.equal(store.db.prepare('SELECT count(*) AS n FROM perodua_batches').get()!.n, 1);
   } finally { globalThis.fetch = oldFetch; await app.close(); await fs.rm(dir, { recursive: true, force: true }); }
 });
 

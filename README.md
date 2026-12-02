@@ -101,7 +101,7 @@ docker compose up -d --build
 
 Jobs, original uploads, extracted values, outputs, user accounts, and login sessions are stored in the `toyota-data` volume. Back up that volume if required. Do not use `docker compose down -v` when keeping jobs or accounts. New application versions preserve the volume; interrupted work is marked retryable after restart. Files and job records expire after seven days by default; accounts and sessions do not.
 
-To remove pilot/test orders, sign in as an administrator and choose **Clear history** in **Orders by date**. Confirm the dialog to remove all saved PO dates, draft and released Excel files, upload jobs, and uploaded PDFs. Accounts, sign-in sessions, and the Excel template stay in place. Finish any running upload first. The date board groups cards by year; use **Year** and **Sort dates** to narrow or reorder the list.
+Signed-in users can choose **Delete date** on an individual batch in **Orders by date**. Administrators can use **Clear history** to remove all saved PO dates, draft and released Excel files, upload jobs, and uploaded PDFs. Both actions ask for confirmation. Accounts, sign-in sessions, and the Excel template stay in place. Finish any running upload first. The date board groups cards by year. Use **Year** and **Sort dates** to narrow or reorder the list.
 
 For the combined-output update, keep your working `.env`, Compose networking changes, and n8n workflow URLs. Only the application needs rebuilding. Existing job downloads remain available while retained. New uploads feed persistent date records; use **New batch** to add more POs. Retrying a partial job updates the affected date drafts without double counting.
 

@@ -31,3 +31,11 @@ test('full history retains its filters and controls separately from dispatch rev
   for (const option of ['Oldest first', 'Newest first', 'Waiting first']) assert.ok(html.includes(option));
   assert.doesNotMatch(html, /dispatch-date-board-title/);
 });
+
+test('operators can open Orders by date without the Clear history control', () => {
+  const html = renderToStaticMarkup(React.createElement(DateBoard, {
+    refreshKey: '', canClearHistory: false,
+  }));
+  assert.match(html, /Orders by date/);
+  assert.doesNotMatch(html, /Clear history/);
+});
