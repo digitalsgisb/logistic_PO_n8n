@@ -5,6 +5,7 @@ import './style.css';
 import companyMark from './assets/sugihara-mark.png';
 import { Workflow } from './Workflow';
 import { DateBoard } from './DateBoard';
+import { HondaPO } from './HondaPO';
 import { notifyFileTypeError } from './file-type-alert';
 import type { FileTypeNotice } from './file-type-alert';
 
@@ -312,6 +313,14 @@ function AccountPanel({ session, close }: { session: Session; close: () => void 
   );
 }
 
+const workspaceSections = {
+  dispatch: { label: 'Daily dispatch', heading: 'Logistic Digital', icon: 'grid' },
+  dates: { label: 'Orders by date', heading: 'Orders by date', icon: 'calendar' },
+  honda: { label: 'Honda PO', heading: 'Honda PO', icon: 'file' },
+};
+type WorkspaceSection = keyof typeof workspaceSections;
+const sectionKeys = Object.keys(workspaceSections) as WorkspaceSection[];
+
 function App() {
   const [peroduaRevision, setPeroduaRevision] = useState(0);
   const [peroduaTargetDate, setPeroduaTargetDate] = useState('');
@@ -328,16 +337,18 @@ function App() {
     [retryBusy, setRetryBusy] = useState(false),
     [accountOpen, setAccountOpen] = useState(false),
     [historyGeneration, setHistoryGeneration] = useState(0),
-    [section, setSection] = useState<'dispatch' | 'dates'>(() =>
-      sessionStorage.getItem('toyota_section') === 'dates' ? 'dates' : 'dispatch');
-  const showSection = (next: 'dispatch' | 'dates') => {
+    [section, setSection] = useState<WorkspaceSection>(() => {
+      const saved = sessionStorage.getItem('toyota_section');
+      return saved === 'dates' || saved === 'honda' ? saved : 'dispatch';
+    });
+  const showSection = (next: WorkspaceSection) => {
     sessionStorage.setItem('toyota_section', next);
     const moveToSection = (behavior: ScrollBehavior) => {
-      if (next === 'dates') window.scrollTo({ top: 0, behavior });
+      if (next !== 'dispatch') window.scrollTo({ top: 0, behavior });
       else document.getElementById('workflow-upload')
         ?.scrollIntoView({ block: 'start', behavior });
     };
-    const changesPage = (section === 'dates') !== (next === 'dates');
+    const changesPage = section !== next;
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     if (changesPage) document.documentElement.classList.add('has-switched-workspace');
     if (changesPage && !reducedMotion && document.startViewTransition) {
@@ -559,7 +570,7 @@ function App() {
         <nav className="header-context" aria-label="Breadcrumb">
           <span>Workspace</span>
           <Icon name="arrow" size={15} />
-          <strong>{section === 'dates' ? 'Orders by date' : 'Logistic Digital'}</strong>
+          <strong>{workspaceSections[section].heading}</strong>
         </nav>
         <div className="top-right">
           <span className="private-label">{session.username}</span>
@@ -594,16 +605,12 @@ function App() {
         <nav className="sidebar-nav" aria-label="Workspace navigation">
           <div className="sidebar-nav-group">
             <p className="nav-label">OPERATIONS</p>
-            <button className={`sidebar-link${section === 'dispatch' ? ' is-current' : ''}`} onClick={() => showSection('dispatch')}>
-              <Icon name="grid" />
-              <span>Daily dispatch</span>
+            {sectionKeys.map(key => <button key={key} className={`sidebar-link${section === key ? ' is-current' : ''}`}
+              aria-current={section === key ? 'page' : undefined} onClick={() => showSection(key)}>
+              <Icon name={workspaceSections[key].icon} />
+              <span>{workspaceSections[key].label}</span>
               <span className="sidebar-chevron" aria-hidden="true">›</span>
-            </button>
-            <button className={`sidebar-link${section === 'dates' ? ' is-current' : ''}`} onClick={() => showSection('dates')}>
-              <Icon name="calendar" />
-              <span>Orders by date</span>
-              <span className="sidebar-chevron" aria-hidden="true">›</span>
-            </button>
+            </button>)}
           </div>
           <div className="sidebar-nav-group">
             <p className="nav-label">WORKSPACE</p>
@@ -619,7 +626,11 @@ function App() {
         </div>
       </aside>
       <main>
-        <div className="workspace-pane" hidden={section === 'dates'}>
+        <nav className="workspace-mobile-nav" aria-label="Workspace navigation">
+          {sectionKeys.map(key => <button type="button" key={key} className="outline"
+            aria-current={section === key ? 'page' : undefined} onClick={() => showSection(key)}>{workspaceSections[key].label}</button>)}
+        </nav>
+        <div className="workspace-pane" hidden={section !== 'dispatch'}>
           {(peroduaTargetDate || job?.perodua_date) && <p className="tag-warning" role="status">
             Adding Perodua POs to <strong>{(peroduaTargetDate || job!.perodua_date!).split('-').reverse().join('/')}</strong>.
             {!job && <button type="button" className="outline" disabled={busy} onClick={() => { setPeroduaTargetDate(''); setPeroduaTargetId(''); }}>Cancel date selection</button>}
@@ -650,6 +661,7 @@ function App() {
             onReviewUpdated={refreshSavedOrders}
           />
         </div>
+        {section === 'honda' && <HondaPO limits={session.limits} />}
         {section === 'dates' && <section className="date-page" id="orders-by-date">
           <div className="page-heading">
             <div>

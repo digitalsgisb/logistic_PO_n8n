@@ -19,6 +19,7 @@ import { assemble } from './mapping.ts';
 import { analyseTagging } from './tagging.ts';
 import { validPassword, validUsername } from './auth.ts';
 import type { UserAccount } from './store.ts';
+import { registerHondaRoutes } from './honda/routes.ts';
 
 const persistentCookie = (secure: boolean) => ({
   httpOnly: true,
@@ -193,6 +194,7 @@ export async function buildApp(options = config) {
     store.deleteOtherSessions(user.username, token);
     return { ok: true };
   });
+  registerHondaRoutes(app, options);
   const settingsFile = options.peroduaSettingsPath;
   app.get('/api/perodua', () => peroduaReview(options.dataDir, settingsFile));
   app.post('/api/perodua/generate', (req, reply) => {

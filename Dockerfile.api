@@ -1,9 +1,9 @@
 FROM node:24.12.0-bookworm-slim
 WORKDIR /app
-COPY server/requirements-perodua.txt /tmp/requirements-perodua.txt
-RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-venv \
+COPY server/requirements-perodua.txt server/requirements-honda.txt /tmp/
+RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-venv libzbar0 \
     && python3 -m venv /opt/perodua-python \
-    && /opt/perodua-python/bin/pip install --no-cache-dir -r /tmp/requirements-perodua.txt \
+    && /opt/perodua-python/bin/pip install --no-cache-dir -r /tmp/requirements-perodua.txt -r /tmp/requirements-honda.txt \
     && rm -rf /var/lib/apt/lists/*
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund && npm cache clean --force

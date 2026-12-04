@@ -25,7 +25,6 @@ LAYOUT_VERSION = 15
 def malaysia_today():
     return datetime.now(timezone(timedelta(hours=8))).date()
 
-
 def normalize_serials(values, allow_blank=False):
     serials = [str(value).strip().upper() for value in values]
     if len(serials) != 3 or not all((allow_blank and value == "") or re.fullmatch(r"[0-9]+", value) for value in serials[:2]):
