@@ -317,18 +317,19 @@ function AccountPanel({ session, close }: { session: Session; close: () => void 
 const workspaceSections = {
   dispatch: { label: 'Daily dispatch', heading: 'Logistic Digital', icon: 'grid' },
   dates: { label: 'Orders by date', heading: 'Orders by date', icon: 'calendar' },
-  honda: {
-    label: (
-      <span className="honda-nav-label">
-        <img src={hondaLogo} alt="Honda" />
-        <span>po</span>
-      </span>
-    ),
-    heading: 'Honda PO',
-  },
+  honda: { label: 'Honda PO', heading: 'Honda PO' },
 };
 type WorkspaceSection = keyof typeof workspaceSections;
 const sectionKeys = Object.keys(workspaceSections) as WorkspaceSection[];
+
+function HondaNavLabel({ mobile = false }: { mobile?: boolean }) {
+  return (
+    <span className="honda-nav-label">
+      <img src={hondaLogo} alt={mobile ? 'Honda' : ''} />
+      <span>{mobile ? 'po' : workspaceSections.honda.label}</span>
+    </span>
+  );
+}
 
 function App() {
   const [peroduaRevision, setPeroduaRevision] = useState(0);
@@ -616,8 +617,12 @@ function App() {
             <p className="nav-label">OPERATIONS</p>
             {sectionKeys.map(key => <button key={key} className={`sidebar-link${section === key ? ' is-current' : ''}`}
               aria-current={section === key ? 'page' : undefined} onClick={() => showSection(key)}>
-              {key !== 'honda' && <Icon name={workspaceSections[key].icon} />}
-              <span>{workspaceSections[key].label}</span>
+              {key === 'honda' ? <HondaNavLabel /> : (
+                <>
+                  <Icon name={workspaceSections[key].icon} />
+                  <span>{workspaceSections[key].label}</span>
+                </>
+              )}
               <span className="sidebar-chevron" aria-hidden="true">›</span>
             </button>)}
           </div>
@@ -637,7 +642,9 @@ function App() {
       <main>
         <nav className="workspace-mobile-nav" aria-label="Workspace navigation">
           {sectionKeys.map(key => <button type="button" key={key} className="outline"
-            aria-current={section === key ? 'page' : undefined} onClick={() => showSection(key)}>{workspaceSections[key].label}</button>)}
+            aria-current={section === key ? 'page' : undefined} onClick={() => showSection(key)}>
+            {key === 'honda' ? <HondaNavLabel mobile /> : workspaceSections[key].label}
+          </button>)}
         </nav>
         <div className="workspace-pane" hidden={section !== 'dispatch'}>
           {(peroduaTargetDate || job?.perodua_date) && <p className="tag-warning" role="status">
