@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { dateLabel } from './SavedDateCard';
+import downloadIcon from './assets/honda-card-download.png';
 import pdfActionImage from './assets/pdf-action.png';
 import savedOrderPdfIcon from './assets/honda-saved-order-pdf.png';
 import './honda.css';
@@ -86,8 +87,8 @@ function HondaPreview({ document, close }: { document: HondaDocument; close: () 
   return <dialog ref={dialog} className="perodua-dialog honda-preview" aria-labelledby="honda-preview-title" onClose={close}>
     <div className="honda-preview-layout">
       <div className="perodua-dialog-heading honda-preview-heading">
-        <div><h2 id="honda-preview-title">Card previews</h2><p>{document.filename}</p></div>
-        <button type="button" className="account-close" onClick={() => dialog.current?.close()} aria-label="Close Honda card previews">×</button>
+        <div><h2 id="honda-preview-title">Document preview</h2><p>{document.filename}</p></div>
+        <button type="button" className="account-close" onClick={() => dialog.current?.close()} aria-label="Close document preview">×</button>
       </div>
       <div className="honda-preview-tools">
         <div className="date-board-toolbar honda-preview-filters">
@@ -109,7 +110,7 @@ function HondaPreview({ document, close }: { document: HondaDocument; close: () 
           <span role="status">{results ? count(results.total, 'item') : error ? '' : 'Loading items…'}</span>
           <button type="button" className="outline honda-pdf-download" aria-label="Download filtered A4 PDF"
             title="Download filtered A4 PDF" aria-busy={downloading} disabled={!results?.total || downloading} onClick={() => void download()}>
-            <SavedOrderPdfIcon size={32} />
+            <img src={downloadIcon} width="32" height="32" alt="" />
           </button>
         </div>
         {(error || downloadError) && <p className="error" role="alert">{error || downloadError}</p>}

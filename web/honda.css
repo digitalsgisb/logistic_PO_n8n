@@ -29,6 +29,7 @@
 .date-board-toolbar.honda-preview-filters { margin: 0; }
 .honda-result-tools { display: flex; justify-content: space-between; align-items: center; margin-top: 10px; gap: 10px; color: #53677b; }
 .honda-pdf-download.outline { display: grid; place-items: center; min-width: 46px; min-height: 46px; padding: 3px 6px; color: #173a57; }
+.honda-pdf-download img { display: block; object-fit: contain; }
 .honda-preview-scroll { min-height: 96px; overflow: auto; padding: 14px 20px; background: #f1f5f9; }
 .honda-preview-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .honda-preview-grid figure { margin: 0; padding: 8px; background: #fff; border: 1px solid #dbe4eb; border-radius: 9px; }
