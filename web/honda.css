@@ -1,4 +1,6 @@
 .workspace-mobile-nav { display: none; }
+.honda-nav-label { display: inline-flex; align-items: center; gap: 8px; vertical-align: middle; }
+.honda-nav-label img { display: block; width: 30px; height: 24px; object-fit: contain; }
 .honda-upload { margin-top: 16px; }
 .honda-upload .panel-heading { margin-bottom: 12px; }
 .honda-drop { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; }

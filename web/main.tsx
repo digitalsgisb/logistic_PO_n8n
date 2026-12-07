@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import './style.css';
+import hondaLogo from './assets/bruhonda.png';
 import companyMark from './assets/sugihara-mark.png';
 import { Workflow } from './Workflow';
 import { DateBoard } from './DateBoard';
@@ -316,7 +317,15 @@ function AccountPanel({ session, close }: { session: Session; close: () => void 
 const workspaceSections = {
   dispatch: { label: 'Daily dispatch', heading: 'Logistic Digital', icon: 'grid' },
   dates: { label: 'Orders by date', heading: 'Orders by date', icon: 'calendar' },
-  honda: { label: 'Honda PO', heading: 'Honda PO', icon: 'file' },
+  honda: {
+    label: (
+      <span className="honda-nav-label">
+        <img src={hondaLogo} alt="Honda" />
+        <span>po</span>
+      </span>
+    ),
+    heading: 'Honda PO',
+  },
 };
 type WorkspaceSection = keyof typeof workspaceSections;
 const sectionKeys = Object.keys(workspaceSections) as WorkspaceSection[];
@@ -607,7 +616,7 @@ function App() {
             <p className="nav-label">OPERATIONS</p>
             {sectionKeys.map(key => <button key={key} className={`sidebar-link${section === key ? ' is-current' : ''}`}
               aria-current={section === key ? 'page' : undefined} onClick={() => showSection(key)}>
-              <Icon name={workspaceSections[key].icon} />
+              {key !== 'honda' && <Icon name={workspaceSections[key].icon} />}
               <span>{workspaceSections[key].label}</span>
               <span className="sidebar-chevron" aria-hidden="true">›</span>
             </button>)}
