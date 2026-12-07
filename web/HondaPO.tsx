@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { dateLabel } from './SavedDateCard';
 import pdfActionImage from './assets/pdf-action.png';
+import savedOrderPdfIcon from './assets/honda-saved-order-pdf.png';
 import './honda.css';
 
 type HondaDocument = {
@@ -20,11 +21,8 @@ async function requireOk(response: Response) {
   return response;
 }
 
-function PdfIcon() {
-  return <svg width="28" height="28" viewBox="0 0 28 28" fill="none" aria-hidden="true">
-    <path d="M5 3.5h10l5 5v15H5zM15 3.5v5h5" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" />
-    <text x="7" y="16.5" fill="currentColor" fontSize="6.5" fontWeight="700">PDF</text>
-  </svg>;
+function SavedOrderPdfIcon({ size = 28 }: { size?: number }) {
+  return <img className="honda-pdf-action-image" src={savedOrderPdfIcon} width={size} height={size} alt="" />;
 }
 
 function PdfActionImage() {
@@ -108,16 +106,16 @@ function HondaPreview({ document, close }: { document: HondaDocument; close: () 
           <button type="button" className="outline" onClick={() => { setStart(''); setEnd(''); setPage(1); }}>Clear dates</button>
         </div>
         <div className="honda-result-tools">
-          <span role="status">{results ? count(results.total, 'card') : error ? '' : 'Loading cards…'}</span>
+          <span role="status">{results ? count(results.total, 'item') : error ? '' : 'Loading items…'}</span>
           <button type="button" className="outline honda-pdf-download" aria-label="Download filtered A4 PDF"
             title="Download filtered A4 PDF" aria-busy={downloading} disabled={!results?.total || downloading} onClick={() => void download()}>
-            <PdfActionImage />
+            <SavedOrderPdfIcon size={32} />
           </button>
         </div>
         {(error || downloadError) && <p className="error" role="alert">{error || downloadError}</p>}
       </div>
       <div className="honda-preview-scroll" ref={scroll}>
-        {results?.total === 0 && <p>No cards match these dates.</p>}
+        {results?.total === 0 && <p>No items match these dates.</p>}
         <div className="honda-preview-grid">
           {results?.cards.map(card => {
             const image = `/api/honda/cards/${card.id}/preview`;
@@ -245,11 +243,11 @@ export function HondaPO({ limits }: { limits: UploadLimits }) {
       <div className="date-board-grid honda-history-grid">
         {[...history].map(([date, entries]) => <article className="date-card" key={date} data-save-date={date}>
           <div className="date-card-top"><div><strong>{dateLabel(date)}</strong>
-            <small>{count(entries.length, 'PDF')} · {count(entries.reduce((sum, entry) => sum + entry.card_count, 0), 'card')}</small>
+            <small>{count(entries.length, 'PDF')} · {count(entries.reduce((sum, entry) => sum + entry.card_count, 0), 'item')}</small>
           </div></div>
           <div className="honda-saved-files">
             {entries.map(entry => <button type="button" className="honda-saved-file" key={entry.id} onClick={() => setActive(entry)}>
-              <PdfIcon /><span><strong>{entry.filename}</strong><small>{count(entry.card_count, 'card')}</small></span>
+              <SavedOrderPdfIcon /><span><strong>{entry.filename}</strong><small>{count(entry.card_count, 'item')}</small></span>
               <span className="honda-preview-label">Preview</span>
             </button>)}
           </div>
