@@ -8,7 +8,7 @@ import { assemble, destination, hash, sourceDeliveryDate, sourceItems, sourceOrd
 import { logScan } from './scan-log.ts';
 import { DateLedger } from './dateLedger.ts';
 import { deletePeroduaDate, peroduaReview, savedPeroduaExport, resolvePeroduaDate } from './perodua-history.ts';
-import { changePeroduaDate, generatePerodua, processPerodua } from './perodua.ts';
+import { changePeroduaDate, generatePerodua, peroduaWorkbookDraft, processPerodua } from './perodua.ts';
 import type { Job, Extraction, Result } from './types.ts';
 const running = new Set(['reading', 'processing', 'generating']);
 export class Engine {
@@ -307,6 +307,19 @@ export class Engine {
     if (this.busy || this.clearing || this.store.all().some(job =>
       ['queued', 'reading', 'processing', 'generating'].includes(job.state)))
       throw Object.assign(new Error('Wait for document processing to finish.'), { statusCode: 409 });
+  }
+  async peroduaDraft(date: string, edit?: { body: unknown }) {
+    this.assertDateIdle();
+    if (!/^[A-Za-z0-9_-]{1,120}$/.test(date))
+      throw Object.assign(new Error('Invalid saved batch.'), { statusCode: 400 });
+    this.busy = true;
+    try {
+      const result = await peroduaWorkbookDraft(this.options.dataDir, this.options.peroduaSettingsPath, date, edit);
+      if (result.status !== 'ready' || !result.draft)
+        throw Object.assign(new Error(result.error ?? 'The Excel draft could not be loaded.'), { statusCode: result.status_code ?? 400 });
+      if (edit && result.date) await this.syncPeroduaDate(result.date);
+      return result.draft;
+    } finally { this.busy = false; }
   }
   async setPeroduaDate(date: string, complete: boolean) {
     this.assertDateIdle();

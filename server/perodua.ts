@@ -38,20 +38,29 @@ export function changePeroduaDate(dataDir: string, settingsPath: string, date: s
     '--state-dir', path.resolve(dataDir, 'perodua'), '--settings', settingsPath]);
 }
 
-async function runPython(args: string[]): Promise<PeroduaOutput> {
+export function peroduaWorkbookDraft(dataDir: string, settingsPath: string, date: string, edit?: { body: unknown }) {
+  return runPython(['--date-action', edit ? 'edit' : 'draft', '--save-id', date,
+    '--state-dir', path.resolve(dataDir, 'perodua'), '--settings', settingsPath],
+  edit ? JSON.stringify(edit.body ?? null) : undefined);
+}
+
+async function runPython(args: string[], input?: string): Promise<PeroduaOutput> {
   const python = process.env.PYTHON_BIN || (process.platform === 'win32' ? 'python' : 'python3');
   const script = fileURLToPath(new URL('./perodua_cli.py', import.meta.url));
   try {
-    const { stdout } = await run(python, [script, '--database', path.resolve(args[args.indexOf('--state-dir') + 1], '..', 'jobs.sqlite'), ...args], {
+    const pending = run(python, [script, '--database', path.resolve(args[args.indexOf('--state-dir') + 1], '..', 'jobs.sqlite'), ...args], {
       timeout: 120_000,
       maxBuffer: 4 * 1024 * 1024,
       windowsHide: true,
       env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONDONTWRITEBYTECODE: '1' },
     });
+    // execFile reports process failures; close stdin after supplying the edits.
+    if (input !== undefined) pending.child.stdin?.on('error', () => {}).end(input);
+    const { stdout } = await pending;
     const output = JSON.parse(stdout) as PeroduaOutput;
     if (!output || !['ready', 'review', 'extracted'].includes(output.status) ||
         typeof output.pido !== 'string' || typeof output.json_path !== 'string' ||
-        (output.status === 'ready' && !output.date && (typeof output.path !== 'string' || typeof output.filename !== 'string')) ||
+        (output.status === 'ready' && !output.date && !output.draft && (typeof output.path !== 'string' || typeof output.filename !== 'string')) ||
         (output.status === 'review' && typeof output.error !== 'string'))
       throw new Error('Python returned an invalid Perodua result.');
     return output;

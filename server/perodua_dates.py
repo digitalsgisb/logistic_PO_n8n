@@ -117,6 +117,7 @@ def operate_date(ledger, state_dir, settings_path, keys, serials, save_date, act
         raise ValueError('Saved Perodua batch not found.')
     if action == 'reopen':
         entry.update(status='open', dirty=True, reopened_reason='manual', updated_at=now.isoformat())
+        entry['revision'] = entry.get('revision', 0) + 1
         entry.pop('completed_at', None)
         save_ledger(state_dir, ledger)
         return {'status': 'ready', 'pido': 'Combined', 'json_path': str(database_path(state_dir).resolve()), 'date': public_date(ledger, entry)}
@@ -138,7 +139,7 @@ def operate_date(ledger, state_dir, settings_path, keys, serials, save_date, act
     result = write_export(ledger, state_dir, settings_path, entry['document_keys'],
         {'status': 'review', 'pido': 'Combined', 'json_path': str(database_path(state_dir).resolve())},
         now=now, serials=entry['serials'], save_date=entry['date'], on_export=update_record,
-        collection_id=entry['id'], family=entry['family'])
+        collection_id=entry['id'], family=entry['family'], cell_edits=entry.get('cell_edits'))
     if result['status'] == 'ready':
         result['date'] = public_date(ledger, entry)
     return result

@@ -7,9 +7,10 @@ import sys
 from uuid import uuid4
 
 from functions_Perodua import extract_page_texts, parse_document
-from excel_export import build_export_rows, document_key, normalize_serials, workbook_bytes, LAYOUT_VERSION
+from excel_export import build_export_rows, document_key, normalize_serials, serialize_workbook, workbook_bytes, LAYOUT_VERSION
 from perodua_ordering import order_documents, trip_summary
-from perodua_dates import operate_date, ensure_dates
+from perodua_dates import operate_date, ensure_dates, resolve_entry, date_documents
+from perodua_draft import draft_grid, draft_workbook, update_draft_cells
 from export_filenames import save_unique_workbook
 from perodua_rules import pido_family, saved_family
 from perodua_business_date import delivery_business_date
@@ -133,7 +134,50 @@ def generate_saved(state_dir, settings_path, document_keys=None, document_jsons=
     return export_saved(ledger, state_dir, settings_path, list(dict.fromkeys(keys)), result, now, serials)
 
 
-def export_saved(ledger, state_dir, settings_path, keys, result, now=None, serials=None, save_date=None, on_export=None, collection_id=None, family=None):
+def edit_draft(state_dir, settings_path, save_id, request=None, *, write=False):
+    state_dir = Path(state_dir)
+    ledger = load_ledger(state_dir)
+    response = {'status': 'review', 'pido': 'Combined', 'json_path': str(database_path(state_dir).resolve())}
+    try:
+        entry = resolve_entry(ensure_dates(ledger), save_id)
+    except ValueError as error:
+        return {**response, 'status_code': 409, 'error': str(error)}
+    if not entry:
+        return {**response, 'status_code': 404, 'error': 'Saved Perodua batch not found.'}
+    if entry['status'] != 'open':
+        return {**response, 'status_code': 409, 'error': 'Reopen this batch before editing its Excel.'}
+    revision = entry.get('revision', 0)
+    if write and (not isinstance(request, dict) or type(request.get('revision')) is not int):
+        return {**response, 'error': 'Invalid Excel draft revision.'}
+    if write and request['revision'] != revision:
+        return {**response, 'status_code': 409, 'error': 'The draft changed. Reload it before saving your edits.'}
+
+    selected = date_documents(ledger, entry)
+    if not selected:
+        return {**response, 'error': 'This batch has no saved rows to edit.'}
+    now = datetime.now(MALAYSIA)
+    current = next((value for value in ledger.get('exports', []) if value['id'] == entry.get('current_export_id')), None)
+    today = date.fromisoformat(current['generated_date']) if current else now.date()
+    pm_rows, pg_rows, _, _ = build_export_rows(selected, entry['serials'], today)
+    edits = entry.setdefault('cell_edits', {})
+    workbook, keys = draft_workbook(selected, pm_rows, pg_rows, edits)
+    if not write:
+        return {**response, 'status': 'ready', 'draft': draft_grid(workbook, revision)}
+
+    try:
+        update_draft_cells(workbook, keys, edits, request.get('changes'))
+    except ValueError as error:
+        return {**response, 'error': str(error)}
+    result = operate_date(ledger, state_dir, settings_path, [], None, None, 'edit', now,
+                          export_saved, save_ledger, save_id=entry['id'])
+    if result['status'] == 'ready':
+        pm_rows, pg_rows, _, _ = build_export_rows(selected, entry['serials'], now.date())
+        workbook, _ = draft_workbook(selected, pm_rows, pg_rows, edits)
+        result['draft'] = draft_grid(workbook, entry['revision'])
+    return result
+
+
+def export_saved(ledger, state_dir, settings_path, keys, result, now=None, serials=None, save_date=None, on_export=None, collection_id=None, family=None, cell_edits=None):
     created_file = None
     try:
         if not keys:
@@ -159,7 +203,11 @@ def export_saved(ledger, state_dir, settings_path, keys, result, now=None, seria
                 entry['rows'] = [[value.isoformat() if hasattr(value, 'isoformat') else value for value in row]
                                  for row in rows_by_key[entry['key']]]
         rows = pg_rows + pm_rows
-        content = workbook_bytes(pm_rows, pg_rows=pg_rows)
+        if cell_edits:
+            workbook, _ = draft_workbook(selected, pm_rows, pg_rows, cell_edits)
+            content = serialize_workbook(workbook)
+        else:
+            content = workbook_bytes(pm_rows, pg_rows=pg_rows)
         directory = state_dir / 'exports'
         directory.mkdir(parents=True, exist_ok=True)
         families = sorted({pido_family(entry['data']['PIDO']) for entry in selected})
@@ -197,7 +245,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--generate-only', action='store_true')
     parser.add_argument('--extract-only', action='store_true')
-    parser.add_argument('--date-action', choices=['save', 'complete', 'reopen'])
+    parser.add_argument('--date-action', choices=['save', 'complete', 'reopen', 'draft', 'edit'])
     parser.add_argument('--save-date')
     parser.add_argument('--save-id')
     parser.add_argument('--batch-id')
@@ -210,7 +258,10 @@ def main():
     args = parser.parse_args()
     configure_database(args.database)
     try:
-        if args.generate_only:
+        if args.date_action in ('draft', 'edit'):
+            write = args.date_action == 'edit'
+            result = edit_draft(args.state_dir, args.settings, args.save_id, json.load(sys.stdin) if write else None, write=write)
+        elif args.generate_only:
             result = generate_saved(args.state_dir, args.settings, args.document_key, args.document_json, serials=args.serial,
                                     save_date=args.save_date, date_action=args.date_action, save_id=args.save_id, batch_id=args.batch_id)
         else:

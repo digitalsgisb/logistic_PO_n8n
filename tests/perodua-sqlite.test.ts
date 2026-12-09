@@ -8,6 +8,7 @@ import { buildApp } from '../server/app.ts';
 import { config } from '../server/config.ts';
 import { assemble } from '../server/mapping.ts';
 import { readPeroduaLedger, writePeroduaLedger } from '../server/perodua-storage.ts';
+import type { PeroduaDraft } from '../server/types.ts';
 import { orders, pageFor, pdfFor, textFor } from './helpers.ts';
 
 const origin = { 'x-requested-with': 'ToyotaPO' };
@@ -22,6 +23,84 @@ function multipart(texts: string[]) {
     `--${boundary}\r\nContent-Disposition: form-data; name="files"; filename="po${index}.pdf"\r\nContent-Type: application/pdf\r\n\r\n`),
     pdfFor([text]), Buffer.from('\r\n')]), Buffer.from(`--${boundary}--\r\n`)]) };
 }
+
+test('operators share Excel draft edits that follow the PO rows through append and completion', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'production-perodua-draft-'));
+  const options = optionsFor(dir);
+  const { app, engine, store } = await buildApp(options);
+  try {
+    store.createUser('staff', 'staff-password-123');
+    async function login(username: string, password: string) {
+      const result = await app.inject({ method: 'POST', url: '/api/login', headers: origin, payload: { username, password } });
+      assert.equal(result.statusCode, 200, result.body);
+      return { ...origin, cookie: String(result.headers['set-cookie']).split(';')[0] };
+    }
+    const pilot = await login('pilot', options.password);
+    const staff = await login('staff', 'staff-password-123');
+    async function upload(pidos: string[], batch?: string) {
+      const form = multipart(pidos.map(pido => sample(pido)));
+      const result = await app.inject({ method: 'POST', url: '/api/jobs' + (batch ? `?perodua_entry_id=${batch}` : ''),
+        headers: { ...pilot, 'content-type': form.type }, payload: form.payload });
+      assert.equal(result.statusCode, 202, result.body);
+      const id = result.json().id;
+      await engine.start(store.get(id)!);
+      assert.equal(store.get(id)!.state, 'completed', JSON.stringify(store.get(id)));
+    }
+    await upload(['PM10', 'PM2']);
+    const batch = (await app.inject({ url: '/api/perodua', headers: pilot })).json().dates[0].id;
+    const base = `/api/perodua/dates/${batch}`;
+    const draftUrl = `${base}/draft`;
+    const getDraft = async (headers = pilot) => {
+      const result = await app.inject({ url: draftUrl, headers });
+      assert.equal(result.statusCode, 200, result.body);
+      return result.json<PeroduaDraft>();
+    };
+    const cell = (draft: PeroduaDraft, address: string) => draft.sheets[0].rows.flat().find(value => value.address === address);
+    const edit = (address: string, value: string) => ({ sheet: 'Delivery', address, value });
+    const save = (revision: number, changes: ReturnType<typeof edit>[], headers = staff) =>
+      app.inject({ method: 'PATCH', url: draftUrl, headers, payload: { revision, changes } });
+
+    assert.equal((await app.inject({ url: draftUrl })).statusCode, 401);
+    const first = await getDraft();
+    assert.equal((await getDraft(staff)).revision, first.revision);
+    assert.equal(cell(first, 'H2')!.span, 2);
+    assert.equal((await save(first.revision, [edit('J2', '75'), edit('H3', 'invalid')])).statusCode, 400);
+    assert.equal(cell(await getDraft(), 'J2')!.value, '60');
+    const saved = await save(first.revision, [edit('D2', '0007'), edit('H2', 'D27A REVIEWED'), edit('J2', '75')]);
+    assert.equal(saved.statusCode, 200, saved.body);
+    assert.equal(cell(saved.json<PeroduaDraft>(), 'D2')!.value, '0007');
+    assert.equal((await save(first.revision, [edit('J2', '99')], pilot)).statusCode, 409);
+    assert.equal((await app.inject({ url: `${base}/workbook`, headers: pilot })).statusCode, 409);
+
+    await upload(['PM1'], batch);
+    const updated = await getDraft();
+    assert.equal(cell(updated, 'F2')!.value, 'PM1');
+    assert.equal(cell(updated, 'H2')!.value, 'D27A');
+    assert.equal(cell(updated, 'F3')!.value, 'PM2');
+    assert.equal(cell(updated, 'H3')!.value, 'D27A REVIEWED');
+    assert.equal(cell(updated, 'H3')!.span, 2);
+    assert.equal(cell(updated, 'J3')!.value, '75');
+    const completed = await app.inject({ method: 'POST', url: `${base}/complete`, headers: pilot });
+    assert.equal(completed.statusCode, 200, completed.body);
+    assert.equal((await save(updated.revision, [edit('J3', '98')])).statusCode, 409);
+    assert.equal((await app.inject({ url: draftUrl, headers: pilot })).statusCode, 409);
+    const download = await app.inject({ url: `${base}/workbook`, headers: staff });
+    assert.equal(download.statusCode, 200, download.body);
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(download.rawPayload as never);
+    const sheet = book.getWorksheet('Delivery')!;
+    assert.equal(sheet.getCell('D3').value, '0007');
+    assert.equal(sheet.getCell('H4').value, 'D27A REVIEWED');
+    assert.equal(sheet.getCell('J3').value, 75);
+    assert.equal(sheet.getCell('J4').value, 60);
+    assert.equal((await app.inject({ method: 'POST', url: `${base}/reopen`, headers: pilot })).statusCode, 200);
+    assert.equal((await save(updated.revision, [edit('J3', '98')])).statusCode, 409);
+    assert.equal(cell(await getDraft(staff), 'J3')!.value, '75');
+  } finally {
+    await app.close();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
 
 test('Perodua saves to the same SQLite database, merges PM/PK, and preserves existing Toyota/accounts', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'production-perodua-sqlite-'));

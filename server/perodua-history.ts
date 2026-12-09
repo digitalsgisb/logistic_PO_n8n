@@ -20,7 +20,8 @@ export type PeroduaExport = {
 type Ledger = { documents: Document[]; last_used: string[] | null; models: Record<string, string>; dates?: DateRecord[]; exports?: PeroduaExport[] };
 
 type DateRecord = { id?: string; family?: string; date: string; status: 'open' | 'complete'; document_keys: string[]; serials: string[];
-  current_export_id?: string; revision: number; updated_at: string; completed_at?: string; reopened_reason?: string; dirty?: boolean };
+  current_export_id?: string; revision: number; updated_at: string; completed_at?: string; reopened_reason?: string; dirty?: boolean;
+  cell_edits?: Record<string, Record<string, string>> };
 export type PeroduaSavedDate = {
   id: string; family?: string; versions: { id: string; filename: string; created_at: string }[];
   date: string; status: 'open' | 'complete'; company: 'PERODUA'; order_count: number;
@@ -70,7 +71,7 @@ function dateRecords(ledger: Ledger): DateRecord[] {
 }
 
 function savedDates(ledger: Ledger): PeroduaSavedDate[] {
-  return dateRecords(ledger).map(entry => {
+  return dateRecords(ledger).map(({ cell_edits: _cellEdits, ...entry }) => {
     const documents = orderPeroduaDocuments(ledger.documents.filter(value => entry.document_keys.includes(value.key)));
     const exported = ledger.exports?.find(value => value.id === entry.current_export_id);
     return { ...entry, id: entry.id ?? entry.date,

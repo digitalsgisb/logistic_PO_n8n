@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { ExcelDownload } from './ExcelDownload';
+import { PeroduaDraftEditor } from './PeroduaDraftEditor';
 
 export type SavedDate = {
   id?: string; family?: string; filename?: string;
@@ -15,9 +16,10 @@ export const familyLabel = (family?: string) => family === 'PM_PK' ? 'PM & PK' :
 export const savedCounts = (orders: number, trips: number) => `${orders} PO saved · ${trips} delivery trips`;
 
 /** Toyota and Perodua share the same date card and completion controls. */
-export function SavedDateCard({ entry, working, change, add, remove }: {
-  entry: SavedDate; working: boolean; change: () => void; add?: () => void; remove?: () => void;
+export function SavedDateCard({ entry, working, change, add, remove, onDraftSaved }: {
+  entry: SavedDate; working: boolean; change: () => void; add?: () => void; remove?: () => void; onDraftSaved?: () => void;
 }) {
+  const [editing, setEditing] = useState(false);
   const base = entry.company === 'PERODUA' ? '/api/perodua/dates' : '/api/dispatch-dates';
   const key = entry.id ?? entry.date;
   return <article className="date-card" data-company={entry.company} data-save-date={entry.date}>
@@ -44,11 +46,15 @@ export function SavedDateCard({ entry, working, change, add, remove }: {
         <button type="button" className="outline" disabled={working} onClick={change}>Reopen date</button>
       </> : <>
         {entry.reopened_reason === 'new_po' && <p><strong>New PO received.</strong> Review the saved POs and confirm this date again.</p>}
+        {entry.company === 'PERODUA' && <button type="button" className="outline" disabled={working}
+          onClick={() => setEditing(true)}>Edit Excel draft</button>}
         {add && <button type="button" className="outline" disabled={working} onClick={add}>Add POs to this date</button>}
         <button type="button" className="primary" disabled={working} onClick={change}>{working ? 'Saving…' : 'Mark date complete'}</button>
       </>}
       {remove && <button type="button" className="clear-history" disabled={working} onClick={remove}
         aria-label={`Delete ${entry.company} history for ${dateLabel(entry.date)}`}>Delete date</button>}
     </div>
+    {editing && <PeroduaDraftEditor batch={key} label={`${dateLabel(entry.date)} · ${familyLabel(entry.family) ?? 'Perodua'}`}
+      close={() => setEditing(false)} saved={onDraftSaved} />}
   </article>;
 }

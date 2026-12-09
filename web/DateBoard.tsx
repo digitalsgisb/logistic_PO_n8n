@@ -104,6 +104,7 @@ export function DateBoard({ refreshKey, canClearHistory, onHistoryCleared, onUpd
     {loading && !dates.length ? <p role="status">Loading saved orders…</p> : !dates.length && !perodua.length ? <p>{jobId ? 'No saved entries for this batch yet. Check document errors above or retry unsuccessful POs.' : 'No saved PO dates yet. Upload a PO PDF to start.'}</p> : !ordered.length && (!!dates.length || hasFilters) ? <p>No saved orders match these filters.</p> :
       <div className="date-board-grid">{ordered.map(entry => <SavedDateCard key={entry.company + (entry.id ?? entry.date)} entry={entry} working={!!working || loading || disabled}
         change={() => void change(entry)}
+        onDraftSaved={() => void load().catch(cause => setError(cause.message))}
         remove={jobId ? undefined : () => void removeDate(entry)}
         add={entry.company === 'PERODUA' ? () => window.dispatchEvent(new CustomEvent('add-perodua-pos', { detail: { date: entry.date, entry_id: entry.id } })) : undefined} />)}</div>}
   </section>;

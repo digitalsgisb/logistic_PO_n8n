@@ -37,6 +37,14 @@ export interface Page {
   extraction?: Extraction;
   error?: string;
 }
+export type PeroduaDraftCell = {
+  address: string; column: number; value: string; span: number; kind: 'text' | 'number' | 'date' | 'time';
+};
+export type PeroduaDraft = {
+  revision: number;
+  sheets: { name: string; columns: string[]; rows: PeroduaDraftCell[][] }[];
+};
+
 export interface PeroduaOutput {
   entry_id?: string;
   dates?: import('./perodua-history.ts').PeroduaSavedDate[];
@@ -58,6 +66,8 @@ export interface PeroduaOutput {
   document_count?: number;
   item_count?: number;
   error?: string;
+  draft?: PeroduaDraft;
+  status_code?: number;
 }
 export interface Upload {
   history_deleted?: boolean;

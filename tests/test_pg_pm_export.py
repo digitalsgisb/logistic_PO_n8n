@@ -11,6 +11,7 @@ from excel_export import build_export_rows, document_key, get_model_no, PG_HEADE
 from perodua_ordering import order_documents
 from perodua_cli import generate_saved
 from perodua_storage import load_ledger, save_ledger
+from perodua_draft import draft_grid, draft_workbook, update_draft_cells
 from openpyxl import load_workbook
 from openpyxl.cell.cell import MergedCell
 
@@ -128,6 +129,25 @@ class PgPmExportTest(unittest.TestCase):
         finally:
             book.close()
 
+    def test_pg_draft_edits_merged_boxes_and_keeps_quantity_cells_independent(self):
+        entries = [document('PG1', 1, [item(), item('GCI005', 'BZ020', number=2)])]
+        pm, pg, _, _ = build_export_rows(entries, ['', '', ''], date(2026, 11, 25))
+        edits = {}
+        workbook, keys = draft_workbook(entries, pm, pg, edits)
+        grid = draft_grid(workbook, 1)
+        self.assertEqual(grid['sheets'][0]['rows'][0][0]['span'], 2)
+        update_draft_cells(workbook, keys, edits, [
+            {'sheet': 'Delivery', 'address': 'A2', 'value': '0003'},
+            {'sheet': 'Delivery', 'address': 'I3', 'value': '87'},
+            {'sheet': 'Delivery', 'address': 'H3', 'value': '=label'},
+        ])
+        updated, _ = draft_workbook(entries, pm, pg, edits)
+        sheet = updated.active
+        self.assertEqual(sheet['A2'].value, '0003')
+        self.assertIn('A2:A3', sheet.merged_cells)
+        self.assertEqual((sheet['I2'].value, sheet['I3'].value), (60, 87))
+        self.assertEqual((sheet['H3'].value, sheet['H3'].data_type), ('=label', 's'))
+
     def test_pm_sorts_by_increasing_pido_across_dates_and_back_numbers(self):
         entries = [document('PM10', 1, [item('GC602', 'BZ060', 'COVER')]),
                    document('PM11', 2, [item('GC 501', 'BZU90', 'DIFFERENT PART NAME')]),
@@ -144,6 +164,33 @@ class PgPmExportTest(unittest.TestCase):
         self.assertEqual([row[0] for row in pm], [100, 101, 102, 103, 104])
         self.assertEqual([row[3] for row in pm], ['PG300', 'PG301', 'PG302', 'PG303', 'PG304'])
         self.assertEqual(serials, ['104', '204', 'PG304'])
+
+    def test_pm_pk_puts_gcg01_last_and_merges_repeated_model_fields(self):
+        entries = [document('PM10', 1, [item('GCG01', 'BZ460')]),
+                   document('PM2', 2, [item('GC G01', 'BZ460'),
+                            item('GC501', 'BZU90', number=2), item('GC501', 'BZU90', number=3),
+                            item('GC602', 'BZ060', number=4)]),
+                   document('010', 1, [{**item('GCG01', 'BZ460'), 'total_box': 3}]),
+                   document('009', 3, [item('GCG01', 'BZ460')])]
+        rows, _, _, _ = build_export_rows(entries, ['', '', ''], date(2026, 11, 25))
+        self.assertEqual([row[6] for row in rows], ['PM2', 'PM2', 'PM2', '009', '010', 'PM2', 'PM10'])
+        self.assertEqual([row[4] for row in rows], ['GC501', 'GC501', 'GC602', 'GCG01', 'GCG01', 'GC G01', 'GCG01'])
+
+        book = load_workbook(BytesIO(workbook_bytes(rows)))
+        try:
+            sheet = book.active
+            merged = {str(value) for value in sheet.merged_cells.ranges}
+            self.assertTrue({'E2:E3', 'G2:G3', 'I2:I3', 'J2:J3', 'E5:E6', 'I5:I8', 'J5:J8'} <= merged)
+            self.assertEqual({str(value) for value in sheet.merged_cells.ranges if value.min_col == 9},
+                             {'I2:I3', 'I5:I8'})
+            self.assertEqual(sheet['I4'].value, 'D66B')
+            self.assertEqual(sheet['I5'].value, 'D66B')
+            self.assertEqual(sheet['I5'].alignment.horizontal, 'center')
+            self.assertEqual(sheet['I5'].alignment.vertical, 'center')
+            self.assertEqual([sheet[f'G{row}'].value for row in range(5, 9)], ['009', '010', 'PM2', 'PM10'])
+            self.assertEqual([sheet[f'K{row}'].value for row in range(2, 9)], [60, 60, 60, 60, 90, 60, 60])
+        finally:
+            book.close()
 
     def test_mixed_workbook_has_one_pg_and_one_pm_sheet(self):
         entries = [document('PG1', 1, [item()]), document('PM1', 1, [item('GC501', 'BZU90')])]

@@ -223,6 +223,9 @@ export async function buildApp(options = config) {
   });
   app.post<{ Params: { date: string } }>('/api/perodua/dates/:date/complete', req => engine.setPeroduaDate(req.params.date, true));
   app.post<{ Params: { date: string } }>('/api/perodua/dates/:date/reopen', req => engine.setPeroduaDate(req.params.date, false));
+  app.get<{ Params: { date: string } }>('/api/perodua/dates/:date/draft', req => engine.peroduaDraft(req.params.date));
+  app.patch<{ Params: { date: string } }>('/api/perodua/dates/:date/draft', req =>
+    engine.peroduaDraft(req.params.date, { body: req.body }));
   app.delete<{ Params: { date: string } }>('/api/perodua/dates/:date', req =>
     engine.deleteSavedDate('PERODUA', req.params.date));
   app.get<{ Params: { date: string } }>('/api/perodua/dates/:date/workbook', async (req, reply) => {

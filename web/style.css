@@ -2173,4 +2173,14 @@ h3 {
 .perodua-dialog-heading h2 { margin: 8px 0; }
 .perodua-dialog-actions { display: flex; justify-content: flex-end; gap: 12px; margin: 20px 0; flex-wrap: wrap; }
 .perodua-dialog p { margin: 12px 0; line-height: 1.5; }
+.perodua-draft-dialog { width: min(1380px, calc(100vw - 32px)); }
+.perodua-draft-dialog .perodua-dialog-actions { margin-bottom: 0; }
+.draft-sheet-picker { display: flex; align-items: center; gap: 12px; margin-bottom: 14px; }
+.perodua-draft-grid { overflow: auto; max-height: 55dvh; border: 1px solid #d3dfe8; border-radius: 8px; }
+.perodua-draft-grid table { width: 100%; border-spacing: 0; }
+.perodua-draft-grid th { position: sticky; top: 0; z-index: 1; background: #173a57; color: white; padding: 9px; text-align: center; }
+.perodua-draft-grid td { min-width: 110px; max-width: 260px; border: solid #d3dfe8; border-width: 0 1px 1px 0; vertical-align: middle; }
+.perodua-draft-grid tbody tr:nth-child(even) { background: #f4f8fb; }
+.perodua-draft-grid input { width: 100%; padding: 7px; border: 0; border-radius: 0; background: transparent; color: inherit; text-align: center; }
+.perodua-draft-grid .draft-cell-changed { background: #e1f3ff; }
 @media print { .perodua-dialog { display: none !important; } }

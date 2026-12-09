@@ -7,7 +7,7 @@ import json
 from pathlib import Path
 import re
 from uuid import uuid4
-from perodua_rules import model_no, pido_family, item_number
+from perodua_rules import model_no, normalize_back_no, pido_family, pido_key
 from perodua_ordering import ordered_items
 
 
@@ -19,7 +19,7 @@ HEADERS = [
 WIDTHS = [13, 13, 16, 17, 15, 19, 21, 16, 20, 48, 16, 17, 12]
 PG_HEADERS = ["SO.NO", "DO GC ERP", "DO SG ERP", "SERIAL NO", "PDIO NO", "DATE", "MODEL", "DESCRIPTION", "QTY", "TRIP"]
 PG_WIDTHS = [14, 17, 17, 17, 21, 16, 16, 24, 15, 12]
-LAYOUT_VERSION = 15
+LAYOUT_VERSION = 16
 
 
 def malaysia_today():
@@ -104,12 +104,29 @@ def build_pg_row(data, item):
             total, data.get('delivery_trip')]
 
 
+def is_gcg01(back_no):
+    return normalize_back_no(back_no) == 'GCG01'
+
+
+def export_item_order(entry_item):
+    entry, item = entry_item
+    pido = entry['data']['PIDO']
+    if pido_family(pido) in ('PM', 'PK') and is_gcg01(item.get('back_no')):
+        return (1, pido_key(pido))
+    return (0,)
+
+
+def export_items(documents):
+    return sorted(ordered_items(documents), key=export_item_order)
+
+
 def build_export_rows(documents, serials, today):
     """Allocate numbers only to PM/legacy rows, after applying the final row order."""
     pg_rows, pm_rows, rows_by_key = [], [], {entry['key']: [] for entry in documents}
     last_used = [advance_serial(value, -1) for value in serials]
     serial_for_po = {}
-    for entry, item in ordered_items(documents):
+    # Preserve the normal export order, then list GCG01 by PIDO at the end.
+    for entry, item in export_items(documents):
         data, key = entry['data'], entry['key']
         if pido_family(data['PIDO']) == 'PG':
             row = build_pg_row(data, item)
@@ -129,7 +146,7 @@ def build_export_rows(documents, serials, today):
     return pm_rows, pg_rows, last_used if pm_rows else ['', '', ''], rows_by_key
 
 
-def workbook_bytes(rows, pg_rows=None):
+def build_workbook(rows, pg_rows=None, *, hide_destination=None):
     try:
         from openpyxl import Workbook
     except ImportError as error:
@@ -139,17 +156,27 @@ def workbook_bytes(rows, pg_rows=None):
     if pg_rows:
         _write_sheet(wb, 'PG' if rows else 'Delivery', pg_rows, pg=True)
     if rows or not pg_rows:
-        _write_sheet(wb, 'PM' if pg_rows else 'Delivery', rows, pg=False)
+        _write_sheet(wb, 'PM' if pg_rows else 'Delivery', rows, pg=False, hide_destination=hide_destination)
+    return wb
+
+
+def serialize_workbook(wb):
     stream = BytesIO()
     wb.save(stream)
     return stream.getvalue()
 
 
-def _write_sheet(wb, title, rows, pg=False):
+def workbook_bytes(rows, pg_rows=None):
+    return serialize_workbook(build_workbook(rows, pg_rows))
+
+
+def _write_sheet(wb, title, rows, pg=False, hide_destination=None):
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     from openpyxl.utils import get_column_letter
     headers, widths = (PG_HEADERS, PG_WIDTHS) if pg else (HEADERS, WIDTHS)
-    if not pg and rows and all(pido_family(row[HEADERS.index('PIDO Number')]) == 'PM' for row in rows):
+    if not pg and hide_destination is None:
+        hide_destination = bool(rows) and all(pido_family(row[HEADERS.index('PIDO Number')]) == 'PM' for row in rows)
+    if hide_destination:
         destination = HEADERS.index('Destination')
         headers = headers[:destination] + headers[destination + 1:]
         widths = widths[:destination] + widths[destination + 1:]
@@ -213,18 +240,33 @@ def _write_sheet(wb, title, rows, pg=False):
                         sheet.cell(row_number, column).fill = PatternFill('solid', fgColor='FFFFFF')
                     sheet.cell(start, column).alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
             start = end + 1
-    for column in (columns[name] + 1 for name in merge_headers if name in columns):
+    model_groups = []
+    if not pg:
+        for row in rows:
+            model = row[columns['Model No']]
+            back_no = row[columns['Back No']]
+            model_groups.append((model, is_gcg01(back_no)) if model not in (None, '', 'no model') else None)
+    for column, name in enumerate(headers, start=1):
+        if name in merge_headers:
+            groups = [name] * len(rows)
+        elif not pg and name != 'Total Qty':
+            groups = model_groups
+        else:
+            continue
         start = 2
         while start <= sheet.max_row:
             value = sheet.cell(start, column).value
+            group = groups[start - 2]
             end = start
-            while end < sheet.max_row and sheet.cell(end + 1, column).value == value:
+            while (end < sheet.max_row and group is not None and groups[end - 1] == group
+                   and sheet.cell(end + 1, column).value == value):
                 end += 1
-            if value is not None and end > start:
+            if value not in (None, '') and end > start:
                 sheet.merge_cells(start_row=start, start_column=column, end_row=end, end_column=column)
                 for row_number in range(start, end + 1):
                     sheet.cell(row_number, column).fill = PatternFill('solid', fgColor='FFFFFF')
-            sheet.cell(start, column).alignment = Alignment(horizontal='center', vertical='center')
+                sheet.cell(start, column).alignment = Alignment(
+                    horizontal='center', vertical='center', wrap_text=(name == description))
             start = end + 1
     sheet.sheet_properties.pageSetUpPr.fitToPage = True
     sheet.page_setup.orientation = 'landscape'
