@@ -13,12 +13,6 @@ services:
       TZ: Asia/Kuala_Lumpur
     volumes:
       - toyota-data:/data
-    networks:
-      default:
-      automation:
-        aliases: [toyota-api]
-    extra_hosts:
-      - host.docker.internal:host-gateway
   web:
     build:
       context: .
@@ -29,10 +23,5 @@ services:
     depends_on:
       api:
         condition: service_healthy
-    networks: [default]
 volumes:
   toyota-data:
-networks:
-  automation:
-    external: true
-    name: ${N8N_NETWORK:-n8n_default}

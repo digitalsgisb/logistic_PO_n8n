@@ -1,7 +1,7 @@
 # Production Perodua integration
 
 The main application keeps its SQLite database, accounts, persistent sessions and
-Toyota n8n/Ollama processing. Toyota's existing `dispatch_dates` schema, grouping
+Toyota PO processing. Toyota's existing `dispatch_dates` schema, grouping
 by delivery date, Kanban template, workbook filename and download rebuilding remain.
 The new Perodua branch uses Python rules and SQLite in the same `DATA_DIR/jobs.sqlite`.
 There is no login bypass or offline Toyota substitute in the production application.
@@ -16,7 +16,7 @@ npm ci
 npm run db:init
 ```
 
-This creates tables without starting the API, connecting to n8n or creating accounts.
+This creates tables without starting the API or creating accounts.
 Use the production `DATA_DIR` when running this command against an existing installation.
 The repository's default local path is `data/jobs.sqlite`; Docker uses `/data/jobs.sqlite`
 in its existing named volume. Do not replace an existing deployed database with a new
@@ -55,9 +55,8 @@ once, leaving the original file intact. The web application always supplies
 ## Processing and exports
 
 PDF.js text routes PDFs containing the word PERODUA to the Python parser. All
-other PDFs retain Toyota's existing n8n webhook and authenticated callbacks.
-Mixed uploads queue only Toyota pages to n8n; completion saves both companies.
-Perodua-only batches do not invoke n8n. Retries reuse parsed Perodua JSON and do
+Toyota PDFs use local PyMuPDF extraction. Mixed uploads save the validated orders
+for both companies in one job. Retries reuse parsed Perodua JSON and do
 not create another export for already saved entries.
 
 Perodua batches save automatically with blank number fields. PG uses its 10-column
@@ -88,8 +87,7 @@ Perodua routes use `/api/perodua`; the current-job review uses
 `GET /api/jobs/:id/saved-dates`. Existing production login protects all routes.
 Operators can process, complete, and delete individual entries in **Orders by date**.
 Administrators can use **Clear history** to remove both companies' PO history while
-retaining accounts and sessions. Toyota's internal callbacks require the
-existing service secret and remain inaccessible through the public nginx proxy.
+retaining accounts and sessions.
 
 ## Runtime and checks
 
@@ -103,9 +101,9 @@ python -m pip install -r server/requirements-perodua.txt
 a dedicated virtual environment, PyMuPDF and openpyxl. Rebuild the API image when
 deploying the new source; existing environment secrets and data volume remain.
 
-Run `npm test` and `npm run build`. Tests include the original Toyota account,
-mapping, date recovery and tagging checks, plus mixed-company authenticated n8n
-callbacks, shared SQLite persistence, transactional rollback, PM/PK combining,
+Run `npm test` and `npm run build`. Tests include Toyota accounts, mapping,
+date recovery, tagging, mixed-company local extraction, shared SQLite persistence,
+transactional rollback, PM/PK combining,
 same-date batches, version retention and deletion authorization.
 
 

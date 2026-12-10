@@ -3,13 +3,14 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { Store } from './store.ts';
 import { config } from './config.ts';
-import { detectCompany, readPdf } from './pdf.ts';
-import { assemble, destination, hash, sourceDeliveryDate, sourceItems, sourceOrderId, sourceRoute, sourcePagination } from './mapping.ts';
+import { detectCompany } from './pdf.ts';
+import { extractToyotaPage, readToyotaPdf } from './toyota.ts';
+import { assemble, hash, isZeroOrder, sourceDeliveryDate } from './mapping.ts';
 import { logScan } from './scan-log.ts';
 import { DateLedger } from './dateLedger.ts';
 import { deletePeroduaDate, peroduaReview, savedPeroduaExport, resolvePeroduaDate } from './perodua-history.ts';
 import { changePeroduaDate, generatePerodua, peroduaWorkbookDraft, processPerodua } from './perodua.ts';
-import type { Job, Extraction, Result } from './types.ts';
+import type { Job, Result } from './types.ts';
 const running = new Set(['reading', 'processing', 'generating']);
 export class Engine {
   busy = false;
@@ -40,7 +41,7 @@ export class Engine {
           Date.now() - Date.parse(job.updated_at) > this.options.staleMinutes * 60000
         ) {
           job.state = 'interrupted';
-          job.stage = 'No response from processing. Retry to continue.';
+          job.stage = 'Document processing timed out. Retry to continue.';
           job.attempt = randomUUID();
           this.store.save(job);
         }
@@ -67,7 +68,7 @@ export class Engine {
       for (const file of job.files) {
         if (file.history_deleted || file.duplicate || (file.perodua && (['ready', 'extracted'].includes(file.perodua.status) || isPeroduaSetupNotice(file.perodua.error))) || job.pages.some((p) => p.file_id === file.id)) continue;
         try {
-          const texts = await readPdf(await fs.readFile(file.path), this.options.maxPages);
+          const texts = await readToyotaPdf(file.path, this.options.maxPages);
           const company = detectCompany(texts);
           file.company = company;
 
@@ -84,7 +85,7 @@ export class Engine {
               data, ...(file.error ? { error: file.error } : {}),
             });
             this.store.save(job);
-            continue; // Perodua documents must not enter the Toyota AI queue.
+            continue;
           }
 
           texts.forEach((text, i) =>
@@ -99,7 +100,7 @@ export class Engine {
               error:
                 text.trim().length > 40
                   ? undefined
-                  : 'No readable text. Upload the original text-based PDF; scans are not supported in this pilot.',
+                  : 'No readable text. Upload the original text-based PDF.',
             }),
           );
           file.error = undefined;
@@ -112,97 +113,28 @@ export class Engine {
         this.store.save(job);
       }
       job.state = 'processing';
-      job.stage = 'Waiting for n8n';
       this.store.save(job);
-      if (!job.pages.some((p) => p.state === 'pending')) {
-        await this.finish(job);
-        return;
+      for (const [index, page] of job.pages.entries()) {
+        if (page.history_deleted || page.state !== 'pending') continue;
+        job.stage = `Extracting page ${index + 1} of ${job.pages.length} with PyMuPDF`;
+        try {
+          if (!isZeroOrder(page.text)) page.extraction = extractToyotaPage(page.text);
+          page.state = 'extracted';
+          delete page.error;
+        } catch (error) {
+          page.state = 'error';
+          page.error = error instanceof Error ? error.message : 'Could not extract the Toyota PO.';
+        }
+        this.store.save(job);
       }
-      // At-most-once dispatch: an uncertain webhook response is not blindly retried.
-      const response = await fetch(this.options.n8nWebhook, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Service-Secret': this.options.serviceSecret },
-        body: JSON.stringify({ job_id: job.id, attempt: job.attempt }),
-        signal: AbortSignal.timeout(20000),
-      });
-      if (!response.ok)
-        throw new Error(
-          `n8n webhook returned ${response.status}. Check that the Toyota workflow is published and credentials match.`,
-        );
-    } catch (e) {
-      const latest = this.store.get(job.id)!;
-      // Do not overwrite a callback that already advanced the job.
-      if (
-        latest.state === 'processing' &&
-        latest.pages.some((p) => p.state !== 'pending' && p.state !== 'error')
-      )
-        return;
+      await this.finish(job);
+    } catch (error) {
+      const latest = this.store.get(job.id) ?? job;
       latest.state = 'interrupted';
-      latest.stage = 'Unable to start processing';
-      latest.error = e instanceof Error ? e.message : String(e);
+      latest.stage = 'Unable to process documents';
+      latest.error = error instanceof Error ? error.message : String(error);
       this.store.save(latest);
     }
-  }
-  async claim(id: string, attempt: string) {
-    const job = this.requireActive(id, attempt);
-    if (job.pages.some((p) => p.state === 'extracting'))
-      throw Object.assign(new Error('A page is already being processed.'), { statusCode: 409 });
-    const page = job.pages.find((p) => p.state === 'pending');
-    if (!page) {
-      await this.finish(job);
-      return { done: true, job_id: id, attempt };
-    }
-    page.state = 'extracting';
-    job.stage = `Extracting page ${job.pages.indexOf(page) + 1} of ${job.pages.length}`;
-    this.store.save(job);
-    return { done: false, job_id: id, attempt, page_id: page.id, document_text: page.text };
-  }
-  result(id: string, attempt: string, pageId: string, raw: unknown, error?: string) {
-    const job = this.requireActive(id, attempt),
-      page = job.pages.find((p) => p.id === pageId);
-    if (!page) throw Object.assign(new Error('Page not found.'), { statusCode: 404 });
-    if (page.state === 'extracted' || page.state === 'error') return { job_id: id, attempt };
-    if (page.state !== 'extracting')
-      throw Object.assign(new Error('Page has not been claimed.'), { statusCode: 409 });
-    try {
-      if (error) throw new Error(error);
-      const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed))
-        throw new Error('AI returned invalid structured output.');
-      const extraction = parsed as Extraction;
-      // Prefer unambiguous printed fields. Items must reconcile with the printed
-      // TOTAL; full source validation still runs before any order is saved.
-      const printedItems = sourceItems(page.text);
-      const printedDate = sourceDeliveryDate(page.text);
-      const printedId = sourceOrderId(page.text);
-      const printedRoute = sourceRoute(page.text);
-      const printedPagination = sourcePagination(page.text);
-      // A missing or conflicting printed destination must fail even if AI guesses one.
-      const printedDestination = destination(page.text);
-      page.extraction = {
-        ...extraction,
-        source_order_id: printedId ?? extraction.source_order_id,
-        destination: printedDestination,
-        route: printedRoute ?? extraction.route,
-        ...(printedPagination ?? {}),
-        items: printedItems ?? extraction.items,
-        delivery_date: printedDate ?? extraction.delivery_date,
-      };
-      page.state = 'extracted';
-      page.error = undefined;
-    } catch (e) {
-      page.state = 'error';
-      page.error = e instanceof Error ? e.message : 'AI extraction failed.';
-    }
-    this.store.save(job);
-    return { job_id: id, attempt };
-  }
-  requireActive(id: string, attempt: string) {
-    const job = this.store.get(id);
-    if (!job) throw Object.assign(new Error('Job not found.'), { statusCode: 404 });
-    if (job.attempt !== attempt || job.state !== 'processing')
-      throw Object.assign(new Error('Job is no longer active; callback rejected.'), { statusCode: 409 });
-    return job;
   }
   async finish(job: Job, autoSavePerodua = true) {
     job.state = 'generating';

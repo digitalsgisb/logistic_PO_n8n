@@ -130,7 +130,7 @@ function deliverySequence(text: string, date: string) {
   return { sequence, trip };
 }
 export function validatePage(raw: unknown, page: Page): Order {
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('AI returned no order object.');
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Extraction returned no order object.');
   const x = raw as Extraction;
   if (typeof x.source_order_id !== 'string' || !orderIdPattern.test(x.source_order_id))
     throw new Error('Invalid original order identifier.');

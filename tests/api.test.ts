@@ -32,7 +32,6 @@ test('accounts and persistent sessions survive an application restart', async ()
     username: 'pilot',
     password: 'admin-password-123',
     sessionSecret: 's'.repeat(40),
-    serviceSecret: 'k'.repeat(40),
   };
   const first = await buildApp(options);
   let adminCookie = '';
@@ -128,10 +127,10 @@ test('accounts and persistent sessions survive an application restart', async ()
   }
 });
 
-test('upload needs no shift; dates remain hidden until completion and survive job expiry', async () => {
+test('local Toyota upload matches tags, gates Excel, and preserves completed dates after job expiry', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'toyota-dates-api-'));
   const options = { ...config, dataDir: dir, username: 'pilot', password: 'test-password-123',
-    sessionSecret: 's'.repeat(40), serviceSecret: 'k'.repeat(40) };
+    sessionSecret: 's'.repeat(40) };
   const { app, engine, store } = await buildApp(options);
   try {
     const login = await app.inject({ method: 'POST', url: '/api/login',
@@ -139,16 +138,27 @@ test('upload needs no shift; dates remain hidden until completion and survive jo
       payload: { username: 'pilot', password: options.password } });
     const cookie = String(login.headers['set-cookie']).split(';')[0];
     const headers = { cookie, 'x-requested-with': 'ToyotaPO' };
-    const form = multipart([{ name: 'orders.pdf', bytes: pdfFor([textFor(orders[0])]) }]);
+    const form = multipart([{ name: 'orders.pdf', bytes: pdfFor([textFor(orders[0])], true) }]);
     const uploaded = await app.inject({ method: 'POST', url: '/api/jobs',
       headers: { ...headers, 'content-type': form.type }, payload: form.payload });
     assert.equal(uploaded.statusCode, 202, uploaded.body);
     const id = uploaded.json().id;
+    await engine.tick();
     const job = store.get(id)!;
-    job.pages = [ (await import('./helpers.ts')).pageFor(orders[0]) ];
-    job.state = 'processing';
-    store.save(job);
-    await engine.finish(job);
+    assert.equal(job.state, 'completed', JSON.stringify(job.results));
+    assert.deepEqual(job.pages[0].extraction, orders[0]);
+    const tagging = multipart([{ name: 'tagging.pdf', bytes: pdfFor([
+      'ASSB SHAH ALAM\n2026 0903 01\nHU83 STORE ADDRESS',
+      'ASSB SHAH ALAM\nORDER NUMBER\n2026090301\nSKID NO. OF',
+    ]) }]);
+    const review = await app.inject({ method: 'POST', url: `/api/tagging/review?job=${id}`,
+      headers: { ...headers, 'content-type': tagging.type }, payload: tagging.payload });
+    assert.equal(review.statusCode, 200, review.body);
+    const [, cover] = review.json().pages;
+    assert.deepEqual(cover.matchedOrders, ['SGIS12AA0747-SA']);
+    assert.equal(cover.lines[0].racks, 3);
+    assert.equal(cover.lines[0].tagRacks, 1);
+    assert.equal(cover.copies, 2);
     const dates = (await app.inject({ url: '/api/dispatch-dates', headers })).json().dates;
     assert.equal(dates.length, 1);
     assert.equal(dates[0].date, '2026-09-03');
@@ -169,9 +179,10 @@ test('upload needs no shift; dates remain hidden until completion and survive jo
     await refreshed.xlsx.readFile(workbookPath);
     const sheet = refreshed.getWorksheet('ASSB2016')!;
     assert.equal(sheet.getCell('V13').value, 1200);
+    assert.equal(sheet.getCell('V13').numFmt, '"*"0');
     assert.equal(sheet.getCell('V13').font.size, 24);
     assert.equal(sheet.getCell('AE13').font.size, 20);
-    assert.equal(sheet.getCell('AE13').value, 'SGIS12AA0747-SA');
+    assert.equal(sheet.getCell('AE13').value, '*SGIS12AA0747-SA');
     assert.deepEqual(store.getDate('2026-09-03'), completedEntry);
     const old = store.get(id)!;
     old.created_at = '2020-01-01T00:00:00Z';
@@ -218,7 +229,7 @@ test('retry adds recovered PO to its existing date without double counting', asy
     instance.store.save({ id: 'test-job', state: 'processing', stage: 'test', attempt: 'first',
       created_at: new Date().toISOString(), updated_at: new Date().toISOString(), files: [],
       pages: [pageFor(orders[0], 'a'), { ...pageFor(orders[3], 'b'), file_id: 'other',
-        state: 'error', extraction: undefined, error: 'AI unavailable' }], results: [] });
+        state: 'error', extraction: undefined, error: 'Previous extraction interrupted' }], results: [] });
     await instance.engine.finish(instance.store.get('test-job')!);
     assert.equal(instance.store.get('test-job')!.state, 'partial');
     assert.equal(instance.store.getDate('2026-09-03')!.orders.length, 1);
@@ -226,13 +237,9 @@ test('retry adds recovered PO to its existing date without double counting', asy
     instance = await buildApp(options);
     const job = instance.engine.retry('test-job');
     assert.equal(job.pages[1].state, 'pending');
-    job.state = 'processing';
-    instance.store.save(job);
-    job.pages[1] = pageFor(orders[3], 'b');
-    instance.store.save(job);
-    await instance.engine.finish(job);
+    await instance.engine.tick();
     assert.equal(instance.store.getDate('2026-09-03')!.orders.length, 2);
-    await instance.engine.finish(job);
+    await instance.engine.finish(instance.store.get('test-job')!);
     assert.equal(instance.store.getDate('2026-09-03')!.orders.length, 2);
   } finally {
     await instance.app.close();

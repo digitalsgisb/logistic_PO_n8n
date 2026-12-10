@@ -13,7 +13,7 @@ import { orders, pageFor, pdfFor, textFor } from './helpers.ts';
 
 const origin = { 'x-requested-with': 'ToyotaPO' };
 const optionsFor = (dataDir: string) => ({ ...config, dataDir, username: 'pilot', password: 'test-password-123',
-  sessionSecret: 's'.repeat(40), serviceSecret: 'k'.repeat(40), n8nWebhook: 'http://n8n.test/webhook/toyota-po' });
+  sessionSecret: 's'.repeat(40) });
 const sample = (pido: string, trip = 1) => ['PERODUA', 'PDIO Number', pido, 'Delivery Trip', String(trip),
   'Delivery Date/Time', '25/11/2026 08:50 AM', 'P2', '1', pido.startsWith('PG') ? 'GCI010' : 'GC 501',
   pido.startsWith('PG') ? '58510-BZN90-C0' : '64770-BZU90-C0', 'CARPET', 'CX05', '30', '2', '60', '1.0000', 'Total By Page'].join('\n');
@@ -204,42 +204,29 @@ test('Perodua saves to the same SQLite database, merges PM/PK, and preserves exi
   } finally { globalThis.fetch = oldFetch; await app.close(); await fs.rm(dir, { recursive: true, force: true }); }
 });
 
-test('mixed uploads keep Toyota on authenticated n8n callbacks and save Perodua once at completion', async () => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'production-mixed-n8n-'));
+test('mixed uploads extract Toyota and save Perodua locally in the same job', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'production-mixed-local-'));
   const options = optionsFor(dir);
   const { app, engine, store } = await buildApp(options);
   const oldFetch = globalThis.fetch;
-  const calls: { url: string; job: string; secret: string | undefined }[] = [];
-  globalThis.fetch = async (url, init) => {
-    calls.push({ url: String(url), job: JSON.parse(String(init!.body)).job_id,
-      secret: (init!.headers as Record<string, string>)['X-Service-Secret'] });
-    return new Response('{}', { status: 200 });
-  };
+  let remoteCalls = 0;
+  globalThis.fetch = async () => { remoteCalls++; throw new Error('Uploads must process locally.'); };
   try {
     const login = await app.inject({ method: 'POST', url: '/api/login', headers: origin,
       payload: { username: 'pilot', password: options.password } });
     const headers = { ...origin, cookie: String(login.headers['set-cookie']).split(';')[0] };
-    const internal = { 'x-service-secret': options.serviceSecret };
     const form = multipart([textFor(orders[0]), sample('PM5'), sample('005')]);
     const uploaded = await app.inject({ method: 'POST', url: '/api/jobs', headers: { ...headers, 'content-type': form.type }, payload: form.payload });
     const id = uploaded.json().id;
     await engine.start(store.get(id)!);
     const job = store.get(id)!;
-    assert.equal(job.state, 'processing');
+    assert.equal(job.state, 'completed', JSON.stringify(job.results));
     assert.equal(job.pages.length, 1);
-    assert.equal(job.files[1].perodua!.status, 'extracted');
-    assert.deepEqual(calls, [{ url: options.n8nWebhook, job: id, secret: options.serviceSecret }]);
-    assert.equal((await app.inject({ method: 'POST', url: `/internal/jobs/${id}/next`, payload: { attempt: job.attempt } })).statusCode, 401);
-    const next = await app.inject({ method: 'POST', url: `/internal/jobs/${id}/next`, headers: internal, payload: { attempt: job.attempt } });
-    assert.equal(next.statusCode, 200, next.body);
-    assert.match(next.json().document_text, /SGIS12AA0747/);
-    assert.doesNotMatch(next.json().document_text, /PERODUA/);
-    const callback = await app.inject({ method: 'POST', url: `/internal/jobs/${id}/result`, headers: internal,
-      payload: { attempt: job.attempt, page_id: next.json().page_id, extraction: pageFor(orders[0]).extraction } });
-    assert.equal(callback.statusCode, 200, callback.body);
-    const done = await app.inject({ method: 'POST', url: `/internal/jobs/${id}/next`, headers: internal, payload: { attempt: job.attempt } });
-    assert.equal(done.json().done, true, done.body);
-    assert.equal(store.get(id)!.state, 'completed');
+    assert.equal(job.files[1].perodua!.status, 'ready');
+    assert.equal(job.pages[0].extraction!.source_order_id, 'SGIS12AA0747');
+    assert.equal(remoteCalls, 0);
+    assert.equal((await app.inject({ method: 'POST', url: `/internal/jobs/${id}/next`, headers,
+      payload: { attempt: job.attempt } })).statusCode, 404);
     const cards = (await app.inject({ url: `/api/jobs/${id}/saved-dates`, headers })).json().dates;
     assert.equal(cards.length, 2);
     assert.equal(cards.find((entry: { company: string }) => entry.company === 'PERODUA').family, 'PM_PK');
@@ -253,7 +240,7 @@ test('mixed uploads keep Toyota on authenticated n8n callbacks and save Perodua 
     const before = store.db.prepare('SELECT count(*) AS n FROM perodua_exports').get()!.n;
     await engine.finish(store.get(id)!);
     assert.equal(store.db.prepare('SELECT count(*) AS n FROM perodua_exports').get()!.n, before);
-    assert.equal(calls.length, 1);
+    assert.equal(remoteCalls, 0);
   } finally { globalThis.fetch = oldFetch; await app.close(); await fs.rm(dir, { recursive: true, force: true }); }
 });
 

@@ -198,7 +198,7 @@ const connections = {
 };
 await fs.mkdir('workflows', { recursive: true });
 await fs.writeFile(
-  'workflows/toyota-po-converter.json',
+  'workflows/legacy.json',
   JSON.stringify(
     {
       name: 'Toyota PO Converter',
@@ -220,4 +220,4 @@ await fs.writeFile(
 );
 await fs.writeFile('workflows/extraction-schema.json', JSON.stringify(schema, null, 2) + '\n');
 await fs.writeFile('workflows/extraction-prompt.txt', prompt + '\n');
-console.log('Toyota workflow, schema, and prompt generated.');
+console.log('Legacy Toyota workflow, schema, and prompt generated.');

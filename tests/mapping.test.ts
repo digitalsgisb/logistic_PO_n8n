@@ -11,6 +11,8 @@ import { orders, pageFor, pdfFor, textFor } from './helpers.ts';
 import { Store } from '../server/store.ts';
 import { Engine } from '../server/engine.ts';
 import { config } from '../server/config.ts';
+import { LegacyToyotaExtraction } from '../server/legacy.ts';
+import { extractToyotaPage } from '../server/toyota.ts';
 
 test('614V source rows validate exactly and write quantities to the existing 614 column', async () => {
   const extraction = structuredClone(orders[3]);
@@ -75,7 +77,7 @@ test('only CBOX and HOOK use QTY and stars; all other parts use plain KB NO quan
       const remarks = [row, row + 1, row + 2, row + 3].map((r) => sheet.getCell(r, 31).value);
       for (const destination of ['BUKIT RAJA', 'SHAH ALAM']) {
         assert.ok(remarks.includes(`BASE-${destination}-${trip}`));
-        assert.ok(remarks.includes(`* SPECIAL-${destination}-${trip}`));
+        assert.ok(remarks.includes(`*SPECIAL-${destination}-${trip}`));
       }
     }
   } finally {
@@ -114,7 +116,7 @@ test('four sample orders produce one daily sheet with nine quantities and PO num
     assert.equal(s.getCell('H10').value, null);
     assert.equal(s.getCell('C13').value, null);
     assert.equal(s.getCell('V13').value, 1200);
-    assert.equal(s.getCell('AE13').value, '* SGIS12AA0747-SA');
+    assert.equal(s.getCell('AE13').value, '*SGIS12AA0747-SA');
     assert.equal(s.getCell('AE14').value, 'SGIS12DA3251-SA');
     assert.equal(s.getCell('AE16').value, 'SGIS12DA3252-SA');
     assert.equal(s.getCell('AE17').value, 'SGIS13FA5002-BR');
@@ -201,10 +203,10 @@ test('shared quantities add within a date; different dates produce separate work
     );
     assert.equal(first.getCell('V13').value, 2400);
     assert.equal(second.getCell('V13').value, 1200);
-    assert.equal(first.getCell('V13').numFmt, '0"\n*"');
-    assert.equal(second.getCell('V13').numFmt, '0');
-    assert.equal(first.getCell('AE14').value, '* SGIS12AA0748-SA');
-    assert.equal(second.getCell('AE13').value, 'SGIS12AA0749-SA');
+    assert.equal(first.getCell('V13').numFmt, '"*"0');
+    assert.equal(second.getCell('V13').numFmt, '"*"0');
+    assert.equal(first.getCell('AE14').value, '*SGIS12AA0748-SA');
+    assert.equal(second.getCell('AE13').value, '*SGIS12AA0749-SA');
     assert.equal(second.getCell('AE14').value, null);
     assert.equal(second.getCell('F4').value, 'DATE : 04/09/2026');
     assert.deepEqual(first.model.merges, second.model.merges);
@@ -220,12 +222,11 @@ test('shared quantities add within a date; different dates produce separate work
     await many.xlsx.readFile(file);
     const sheet = many.worksheets[0];
     assert.equal(sheet.getCell('V13').value, 8400);
-    assert.equal(sheet.getCell('V13').numFmt, '0"\n*\n**\n***\n****\n*****\n******"');
+    assert.equal(sheet.getCell('V13').numFmt, '"*"0');
     assert.deepEqual(
       Array.from({ length: 7 }, (_, i) => sheet.getCell(13 + i, 31).value),
-      crowded.map((o, i) => (i ? `${'*'.repeat(i)} ${o.kb_number}` : o.kb_number)),
+      crowded.map(order => `*${order.kb_number}`),
     );
-    assert.ok(sheet.getRow(13).height! >= 84);
     sameTrip.items[0].part_number = 'XXXXX-XXXXX-XX';
     await assert.rejects(
       writeBatch([a, sameTrip], 'templates/toyota.xlsx', file),
@@ -274,7 +275,7 @@ test('five POs occupy separate remarks cells without overwriting the following t
   }
 });
 
-test('markers are destination-local and prioritize HOOK independently of upload order or quantity', async () => {
+test('remarks follow the input order and a standalone HOOK order still gets a star', async () => {
   const sample = orders.map((o, i) => validatePage(pageFor(o, String(i)).extraction, pageFor(o, String(i))));
   const hook = structuredClone(sample[0]);
   hook.items[0].total_quantity = 600;
@@ -290,18 +291,12 @@ test('markers are destination-local and prioritize HOOK independently of upload 
       await wb.xlsx.readFile(file);
       const sheet = wb.worksheets[0];
       const remarks = [13, 14, 15, 16].map((r) => sheet.getCell(r, 31).value);
+      assert.deepEqual(remarks.filter(Boolean), batch.map(order =>
+        order === hook ? `*${order.kb_number}` : order.kb_number));
       assert.ok(remarks.includes('SGIS13FA5002-BR'));
       assert.equal(sheet.getCell('D13').numFmt, '0');
       assert.equal(sheet.getCell('V13').value, 600);
-      if (batch.length === 4) {
-        assert.equal(sheet.getCell('V13').numFmt, '"*"0');
-        assert.ok(remarks.includes('* SGIS12AA0747-SA'));
-        assert.ok(remarks.includes('SGIS12DA3251-SA'));
-        assert.ok(remarks.includes('SGIS12DA3252-SA'));
-      } else {
-        assert.equal(sheet.getCell('V13').numFmt, '0');
-        assert.ok(remarks.includes('SGIS12AA0747-SA'));
-      }
+      assert.equal(sheet.getCell('V13').numFmt, '"*"0');
     }
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
@@ -329,11 +324,25 @@ test('reprint system codes are not mistaken for additional order identifiers', (
   assert.equal(assemble([p]).orders.length, 1);
 });
 
-test('callback uses the unique printed PO ID and still rejects ambiguous or missing source IDs', async () => {
+test('local Toyota extraction requires a unique printed PO, route, pagination, and reconciled quantities', () => {
+  const printed = textFor(orders[0]);
+  assert.deepEqual(extractToyotaPage(printed), orders[0]);
+  for (const [text, reason] of [
+    [printed + '\nSGIS12DA3326', /PO number/],
+    [printed.replace('2026090301', '2026090401'), /delivery date and sequence/],
+    [printed + '\nWS02-02', /route/],
+    [printed + '\n1/2', /page numbering/],
+    [printed.replace(' 3 1200', ' 3 1199'), /quantities/],
+    [printed.replace('TOTAL 3', 'TOTAL 2'), /TOTAL/],
+  ] as const) assert.throws(() => extractToyotaPage(text), reason);
+});
+
+test('legacy callback uses the unique printed PO ID and rejects ambiguous or missing source IDs', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'toyota-printed-id-'));
   const store = new Store(dir);
   try {
     const engine = new Engine(store, { ...config, dataDir: dir });
+    const legacy = new LegacyToyotaExtraction(store, { n8nWebhook: '', serviceSecret: '' }, job => engine.finish(job));
     const expected = { ...structuredClone(orders[1]), source_order_id: 'SGIS12DA3325',
       delivery_date: '2026-10-28' };
     const text = textFor(expected).replace('03/09/2026', '28/10/2026');
@@ -346,7 +355,7 @@ test('callback uses the unique printed PO ID and still rejects ambiguous or miss
         attempt: 'first', created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
         files: [], pages: [page], results: [] };
       store.save(job);
-      engine.result(job.id, job.attempt, page.id, { ...expected, source_order_id: modelId });
+      legacy.result(job.id, job.attempt, page.id, { ...expected, source_order_id: modelId });
       const saved = store.get(job.id)!;
       assert.equal(saved.pages[0].extraction!.source_order_id, expected.source_order_id);
       await engine.finish(saved);
@@ -361,7 +370,7 @@ test('callback uses the unique printed PO ID and still rejects ambiguous or miss
         attempt: 'first', created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
         files: [], pages: [page], results: [] };
       store.save(job);
-      engine.result(job.id, job.attempt, page.id, expected);
+      legacy.result(job.id, job.attempt, page.id, expected);
       const result = assemble(store.get(job.id)!.pages);
       assert.equal(result.orders.length, 0);
       assert.match(result.errors[0].error!, /identifier does not match/);
@@ -372,11 +381,12 @@ test('callback uses the unique printed PO ID and still rejects ambiguous or miss
   }
 });
 
-test('callback takes destination from the printed plant and blocks missing or conflicting plants', async () => {
+test('legacy callback takes destination from the printed plant and blocks missing or conflicting plants', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'toyota-printed-plant-'));
   const store = new Store(dir);
   try {
     const engine = new Engine(store, { ...config, dataDir: dir });
+    const legacy = new LegacyToyotaExtraction(store, { n8nWebhook: '', serviceSecret: '' }, job => engine.finish(job));
     let index = 0;
     for (const expected of [orders[1], orders[3]]) {
       for (const modelDestination of ['', 'UNKNOWN', 'SHAH ALAM BUKIT RAJA',
@@ -388,7 +398,7 @@ test('callback takes destination from the printed plant and blocks missing or co
           attempt: 'first', created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
           files: [], pages: [page], results: [] };
         store.save(job);
-        engine.result(job.id, job.attempt, page.id, { ...expected, destination: modelDestination });
+        legacy.result(job.id, job.attempt, page.id, { ...expected, destination: modelDestination });
         const saved = store.get(job.id)!;
         assert.equal(saved.pages[0].extraction!.destination, expected.destination);
         await engine.finish(saved);
@@ -405,7 +415,7 @@ test('callback takes destination from the printed plant and blocks missing or co
         attempt: 'first', created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
         files: [], pages: [page], results: [] };
       store.save(job);
-      engine.result(job.id, job.attempt, page.id, orders[1]);
+      legacy.result(job.id, job.attempt, page.id, orders[1]);
       const saved = store.get(job.id)!;
       assert.equal(saved.pages[0].state, 'error');
       assert.match(saved.pages[0].error!, /Destination is missing or conflicting/);
@@ -417,11 +427,12 @@ test('callback takes destination from the printed plant and blocks missing or co
   }
 });
 
-test('callback recovers every field from readable PDFs even when all model fields are wrong', async () => {
+test('legacy callback recovers printed fields even when all model fields are wrong', async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'toyota-source-fields-'));
   const store = new Store(dir);
   try {
     const engine = new Engine(store, { ...config, dataDir: dir });
+    const legacy = new LegacyToyotaExtraction(store, { n8nWebhook: '', serviceSecret: '' }, job => engine.finish(job));
     const texts = await readPdf(pdfFor(orders.map(order => `${textFor(order)}\n${order.page_number}/${order.page_count}\n${order.route}`)));
     const pages = orders.map((order, index) => ({ ...pageFor(order, `p${index}`),
       text: texts[index], number: index + 1, state: 'extracting' as const, extraction: undefined }));
@@ -429,7 +440,7 @@ test('callback recovers every field from readable PDFs even when all model field
       created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
       files: [], pages, results: [] };
     store.save(job);
-    for (const page of pages) engine.result(job.id, job.attempt, page.id, {
+    for (const page of pages) legacy.result(job.id, job.attempt, page.id, {
       source_order_id: '', destination: '', delivery_date: '', route: 'PA1-10',
       page_number: 99, page_count: 99, items: [],
     });
@@ -453,7 +464,7 @@ test('callback recovers every field from readable PDFs even when all model field
       const page = { ...pageFor(), text, state: 'extracting' as const, extraction: undefined };
       const invalid = { ...job, id: `invalid-source-${index}`, pages: [page] };
       store.save(invalid);
-      engine.result(invalid.id, invalid.attempt, page.id, orders[0]);
+      legacy.result(invalid.id, invalid.attempt, page.id, orders[0]);
       const rejected = assemble(store.get(invalid.id)!.pages);
       assert.equal(rejected.orders.length, 0);
       assert.match(rejected.errors[0].error!, /route|page numbering/);

@@ -74,14 +74,6 @@ export async function buildApp(options = config) {
   app.addHook('onRequest', async (req, reply) => {
     reply.header('X-Content-Type-Options', 'nosniff').header('Cache-Control', 'no-store');
     if (req.url === '/health') return;
-    if (req.url.startsWith('/internal/')) {
-      if (
-        !equal(String(req.headers['x-service-secret'] ?? ''), options.serviceSecret) ||
-        !options.serviceSecret
-      )
-        return reply.code(401).send({ error: 'Internal authentication required.' });
-      return;
-    }
     if (!['GET', 'HEAD'].includes(req.method) && req.headers['x-requested-with'] !== 'ToyotaPO')
       return reply.code(403).send({ error: 'Request origin check failed.' });
     if (req.url === '/api/login') return;
@@ -427,15 +419,6 @@ export async function buildApp(options = config) {
     void zip.finalize();
     return reply.send(zip);
   });
-  app.post<{ Params: { id: string }; Body: { attempt: string } }>('/internal/jobs/:id/next', (req) =>
-    engine.claim(req.params.id, req.body.attempt),
-  );
-  app.post<{
-    Params: { id: string };
-    Body: { attempt: string; page_id: string; extraction: unknown; error?: string };
-  }>('/internal/jobs/:id/result', (req) =>
-    engine.result(req.params.id, req.body.attempt, req.body.page_id, req.body.extraction, req.body.error),
-  );
   app.addHook('onClose', async () => store.close());
   return { app, engine, store };
 }

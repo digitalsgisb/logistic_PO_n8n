@@ -1,6 +1,4 @@
 import ExcelJS from 'exceljs';
-import JSZip from 'jszip';
-import { writeFile } from 'node:fs/promises';
 import type { Order } from './types.ts';
 import { headers } from './mapping.ts';
 
@@ -123,28 +121,8 @@ export async function writeBatch(orders: Order[], template: string, destination:
       tripLabel.style = structuredClone(tripLabel.style);
       tripLabel.value = `TRIP\n${trip}`;
       tripLabel.alignment = { ...tripLabel.alignment, wrapText: true, shrinkToFit: false };
-      const markersByOrder = new Map<Order, string>();
-      for (const destination of ['BUKIT RAJA', 'SHAH ALAM'] as const) {
-        const group = tripOrders
-          .filter((order) => order.destination === destination)
-          .sort((a, b) => a.kb_number.localeCompare(b.kb_number));
-        if (!group.length) continue;
-        const isHook = (order: Order) => order.items.some((item) => item.item_code === 'HU83');
-        // Only CBOX/HOOK may carry stars. Prefer an ordinary PO as the unmarked base.
-        const hasQtyPart = (order: Order) => order.items.some((item) => usesQtyRow(item.item_code));
-        const base = group.find((order) => !hasQtyPart(order)) ?? group.find((order) => !isHook(order)) ?? group[0];
-        markersByOrder.set(base, '');
-        group
-          .filter((order) => order !== base && hasQtyPart(order))
-          .sort((a, b) => Number(isHook(b)) - Number(isHook(a)))
-          .forEach((order, index) => markersByOrder.set(order, '*'.repeat(index + 1)));
-      }
-      const markedOrders = tripOrders.map((order) => ({
-        order,
-        marker: markersByOrder.get(order) ?? '',
-      }));
-      const quantities = new Map<string, { part: string; total: number; markers: string[] }>();
-      for (const { order, marker } of markedOrders)
+      const quantities = new Map<string, { part: string; total: number }>();
+      for (const order of tripOrders)
         for (const item of order.items) {
           const previous = quantities.get(item.item_code);
           if (previous && previous.part !== item.part_number)
@@ -155,10 +133,9 @@ export async function writeBatch(orders: Order[], template: string, destination:
           quantities.set(item.item_code, {
             part: item.part_number,
             total,
-            markers: [...(previous?.markers ?? []), usesQtyRow(item.item_code) ? marker : ''],
           });
         }
-      for (const [code, { total, markers }] of quantities) {
+      for (const [code, { total }] of quantities) {
         const targetRow = usesQtyRow(code) ? row : row + 1;
         const cell = sheet.getCell(targetRow, headers[code].column);
         cell.value = total;
@@ -167,21 +144,12 @@ export async function writeBatch(orders: Order[], template: string, destination:
         cell.font = { ...cell.font, name: 'Tahoma', size: 24, bold: true };
         cell.alignment = { ...cell.alignment, horizontal: 'center', vertical: 'middle', wrapText: false, shrinkToFit: true };
         // A literal prefix in the number format keeps the underlying value numeric.
-        if (!usesQtyRow(code)) {
-          cell.numFmt = '0';
-        } else if (markers.length === 1) {
-          cell.numFmt = markers[0] ? `"${markers[0]}"0` : '0';
-        } else {
-          const lines = markers.filter(Boolean);
-          cell.numFmt = `0"\n${lines.join('\n')}"`;
-          cell.alignment = { ...cell.alignment, wrapText: true };
-          sheet.getRow(targetRow).height = Math.max(sheet.getRow(targetRow).height ?? 15, (lines.length + 1) * 28 + 6);
-        }
+        cell.numFmt = usesQtyRow(code) ? '"*"0' : '0';
       }
 
       // Each PO gets its own cell; expanded trip blocks keep overflow in the same trip.
-      const numbers = markedOrders.map(({ order, marker }) =>
-        marker ? `${marker} ${order.kb_number}` : order.kb_number,
+      const numbers = tripOrders.map((order) =>
+        order.items.some((item) => usesQtyRow(item.item_code)) ? `*${order.kb_number}` : order.kb_number,
       );
       for (let i = 0; i < rowCount; i++) {
         const cell = sheet.getCell(row + i, 31);
@@ -204,12 +172,5 @@ export async function writeBatch(orders: Order[], template: string, destination:
   wb.creator = 'Logistic Digital';
   wb.created = new Date();
   wb.modified = new Date();
-  const archive = await JSZip.loadAsync(await wb.xlsx.writeBuffer());
-  const styles = await archive.file('xl/styles.xml')!.async('string');
-  // XML normalizes literal newlines in attributes; preserve multiline number formats.
-  archive.file(
-    'xl/styles.xml',
-    styles.replace(/formatCode="[^"]*"/g, (attribute) => attribute.replace(/\r?\n/g, '&#10;')),
-  );
-  await writeFile(destination, await archive.generateAsync({ type: 'nodebuffer', compression: 'DEFLATE' }));
+  await wb.xlsx.writeFile(destination);
 }

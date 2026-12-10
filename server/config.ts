@@ -14,9 +14,7 @@ export const config = {
   username: process.env.PILOT_USERNAME ?? 'pilot',
   password: process.env.PILOT_PASSWORD ?? '',
   sessionSecret: process.env.SESSION_SECRET ?? '',
-  serviceSecret: process.env.SERVICE_SECRET ?? '',
   secureCookie: process.env.COOKIE_SECURE === 'true',
-  n8nWebhook: process.env.N8N_WEBHOOK_URL ?? '',
   maxFiles: positive('MAX_FILES', 20),
   maxFileBytes: positive('MAX_FILE_MB', 20) * 1024 ** 2,
   maxBatchBytes: positive('MAX_BATCH_MB', 100) * 1024 ** 2,
@@ -25,9 +23,8 @@ export const config = {
   staleMinutes: positive('JOB_TIMEOUT_MINUTES', 15),
 };
 export function checkConfig() {
-  if (config.password.length < 12 || config.sessionSecret.length < 32 || config.serviceSecret.length < 32)
+  if (config.password.length < 12 || config.sessionSecret.length < 32)
     throw new Error(
-      'Set PILOT_PASSWORD (12+ characters), SESSION_SECRET and SERVICE_SECRET (32+ characters) in the environment.',
+      'Set PILOT_PASSWORD (12+ characters) and SESSION_SECRET (32+ characters) in the environment.',
     );
-  if (!config.n8nWebhook) throw new Error('N8N_WEBHOOK_URL is required.');
 }
