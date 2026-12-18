@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import ExcelJS from 'exceljs';
 import { createHmac, randomUUID } from 'node:crypto';
+import { DatabaseSync } from 'node:sqlite';
 import { buildApp } from '../server/app.ts';
 import { config } from '../server/config.ts';
 import { orders, pdfFor, textFor } from './helpers.ts';
@@ -243,6 +244,53 @@ test('retry adds recovered PO to its existing date without double counting', asy
     assert.equal(instance.store.getDate('2026-09-03')!.orders.length, 2);
   } finally {
     await instance.app.close();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('deleting a saved Honda PDF removes its cards and previews and keeps other uploads', async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'honda-delete-'));
+  const options = { ...config, dataDir: dir, username: 'pilot', password: 'test-password-123',
+    sessionSecret: 's'.repeat(40) };
+  const { app } = await buildApp(options);
+  const db = new DatabaseSync(path.join(dir, 'honda', 'orders.sqlite'));
+  try {
+    db.exec(`
+      INSERT INTO documents (id, filename, sha256, year, pdf, pdf_page_count, card_count, uploaded_date, uploaded_at)
+      VALUES (1, 'keep.pdf', 'keep', 2026, X'01', 1, 1, '2026-12-01', '2026-12-01T01:00:00Z'),
+             (2, 'remove.pdf', 'remove', 2026, X'02', 1, 2, '2026-12-01', '2026-12-01T02:00:00Z');
+      INSERT INTO cards (id, document_id, card_date, printed_page, card_json)
+      VALUES (1, 1, '2026-12-01', 1, '{}'),
+             (2, 2, '2026-12-01', 2, '{}'),
+             (3, 2, '2026-12-02', 3, '{}');
+      INSERT INTO previews (card_id, png) VALUES (1, X'01'), (2, X'02');
+    `);
+    const origin = { 'x-requested-with': 'ToyotaPO' };
+    const login = await app.inject({ method: 'POST', url: '/api/login', headers: origin,
+      payload: { username: options.username, password: options.password } });
+    assert.equal(login.statusCode, 200, login.body);
+    const cookie = String(login.headers['set-cookie']).split(';')[0];
+    const headers = { cookie, ...origin };
+    const remove = { method: 'DELETE' as const, url: '/api/honda/documents/2' };
+
+    assert.equal((await app.inject({ ...remove, headers: origin })).statusCode, 401);
+    assert.equal((await app.inject({ ...remove, headers: { cookie } })).statusCode, 403);
+    assert.equal((await app.inject({ ...remove, url: '/api/honda/documents/0', headers })).statusCode, 400);
+    const deleted = await app.inject({ ...remove, headers });
+    assert.equal(deleted.statusCode, 204, deleted.body);
+    assert.equal((await app.inject({ ...remove, headers })).statusCode, 204);
+
+    const history = await app.inject({ url: '/api/honda/documents', headers });
+    assert.deepEqual(history.json().documents.map((document: { filename: string }) => document.filename), ['keep.pdf']);
+    assert.equal((await app.inject({ url: '/api/honda/documents/2/cards', headers })).statusCode, 404);
+    assert.equal((await app.inject({ url: '/api/honda/documents/2/a4', headers })).statusCode, 404);
+    assert.equal((await app.inject({ url: '/api/honda/cards/2/preview', headers })).statusCode, 404);
+    assert.equal((await app.inject({ url: '/api/honda/cards/1/preview', headers })).statusCode, 200);
+    assert.deepEqual(db.prepare('SELECT id FROM cards').all().map(row => row.id), [1]);
+    assert.deepEqual(db.prepare('SELECT card_id FROM previews').all().map(row => row.card_id), [1]);
+  } finally {
+    db.close();
+    await app.close();
     await fs.rm(dir, { recursive: true, force: true });
   }
 });

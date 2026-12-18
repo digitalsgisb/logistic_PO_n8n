@@ -145,6 +145,7 @@ export function HondaPO({ limits }: { limits: UploadLimits }) {
   const [year, setYear] = useState(() => new Intl.DateTimeFormat('en', { year: 'numeric', timeZone: 'Asia/Kuala_Lumpur' }).format(new Date()));
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
+  const [deleting, setDeleting] = useState<number | null>(null);
   const [uploadMessage, setUploadMessage] = useState('');
   const [uploadError, setUploadError] = useState('');
   const [historyError, setHistoryError] = useState('');
@@ -169,7 +170,7 @@ export function HondaPO({ limits }: { limits: UploadLimits }) {
   }, []);
 
   const upload = async (selected: File[]) => {
-    if (uploading || !selected.length) return;
+    if (uploading || deleting !== null || !selected.length) return;
     setUploadMessage('');
     setUploadError('');
     if (!Number.isInteger(Number(year)) || Number(year) < 1 || Number(year) > 9999) {
@@ -204,6 +205,22 @@ export function HondaPO({ limits }: { limits: UploadLimits }) {
     await load();
   };
 
+  const removeDocument = async (entry: HondaDocument) => {
+    if (!window.confirm(`Delete "${entry.filename}" and its ${count(entry.card_count, 'saved card')}?`)) return;
+    setDeleting(entry.id);
+    setHistoryError('');
+    try {
+      await requireOk(await fetch(`/api/honda/documents/${entry.id}`, {
+        method: 'DELETE', headers: { 'X-Requested-With': 'ToyotaPO' },
+      }));
+      setDocuments(previous => previous.filter(document => document.id !== entry.id));
+    } catch (cause) {
+      setHistoryError(`Could not delete ${entry.filename}. ${(cause as Error).message}`);
+    } finally {
+      setDeleting(null);
+    }
+  };
+
   const history = new Map<string, HondaDocument[]>();
   for (const document of documents) {
     const group = history.get(document.uploaded_date);
@@ -216,7 +233,7 @@ export function HondaPO({ limits }: { limits: UploadLimits }) {
     <section className="panel honda-upload" aria-labelledby="honda-upload-title">
       <div className="panel-heading"><h2 id="honda-upload-title">Upload documents</h2></div>
       <div className="workflow-drop honda-drop" onDragOver={event => {
-        event.preventDefault(); if (!uploading) event.currentTarget.classList.add('dragging');
+        event.preventDefault(); if (!uploading && deleting === null) event.currentTarget.classList.add('dragging');
       }} onDragLeave={event => event.currentTarget.classList.remove('dragging')} onDrop={event => {
         event.preventDefault(); event.currentTarget.classList.remove('dragging'); void upload(Array.from(event.dataTransfer.files));
       }}>
@@ -228,7 +245,7 @@ export function HondaPO({ limits }: { limits: UploadLimits }) {
             event.target.value = '';
             void upload(selected);
           }} />
-          <button type="button" className="primary" disabled={uploading} onClick={() => files.current?.click()}>{uploading ? 'Reading PDFs…' : 'Select PDFs'}</button>
+          <button type="button" className="primary" disabled={uploading || deleting !== null} onClick={() => files.current?.click()}>{uploading ? 'Reading PDFs…' : 'Select PDFs'}</button>
         </div>
       </div>
       {uploadMessage && <p className="honda-upload-message" role="status">{uploadMessage}</p>}
@@ -237,7 +254,7 @@ export function HondaPO({ limits }: { limits: UploadLimits }) {
 
     <section className="date-board" aria-labelledby="honda-history-title" aria-busy={loading}>
       <div className="date-board-heading"><h3 id="honda-history-title">Saved Orders</h3>
-        <button type="button" className="outline" disabled={loading} onClick={() => void load()}>Refresh orders</button>
+        <button type="button" className="outline" disabled={loading || deleting !== null} onClick={() => void load()}>Refresh orders</button>
       </div>
       {historyError && <p className="error" role="alert">{historyError}</p>}
       {!documents.length && !historyError && <p role="status">{loading ? 'Loading saved orders…' : 'No saved Honda orders yet.'}</p>}
@@ -247,10 +264,16 @@ export function HondaPO({ limits }: { limits: UploadLimits }) {
             <small>{count(entries.length, 'PDF')} · {count(entries.reduce((sum, entry) => sum + entry.card_count, 0), 'item')}</small>
           </div></div>
           <div className="honda-saved-files">
-            {entries.map(entry => <button type="button" className="honda-saved-file" key={entry.id} onClick={() => setActive(entry)}>
-              <SavedOrderPdfIcon /><span><strong>{entry.filename}</strong><small>{count(entry.card_count, 'item')}</small></span>
-              <span className="honda-preview-label">Preview</span>
-            </button>)}
+            {entries.map(entry => <div className="honda-saved-file-row" key={entry.id}>
+              <button type="button" className="honda-saved-file" disabled={deleting === entry.id} onClick={() => setActive(entry)}>
+                <SavedOrderPdfIcon /><span><strong>{entry.filename}</strong><small>{count(entry.card_count, 'item')}</small></span>
+                <span className="honda-preview-label">Preview</span>
+              </button>
+              <button type="button" className="clear-history" disabled={loading || uploading || deleting !== null}
+                onClick={() => void removeDocument(entry)} aria-label={`Delete ${entry.filename}`}>
+                {deleting === entry.id ? 'Deleting…' : 'Delete'}
+              </button>
+            </div>)}
           </div>
         </article>)}
       </div>

@@ -17,7 +17,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "server"))
 from toyota_pdf import extract_page_text
 
 
-PDF_PATH = r"pdf/10122026 - PDS (T2).pdf"
 TOYOTA_TEMPLATE = Path(__file__).resolve().parents[1] / "templates" / "toyota.xlsx"
 
 NUMBER_PATTERN = re.compile(r"(?<![\w.,+\-−])[+\-−]?(?:\d+(?:[.,]\d+)*|[.,]\d+)(?!\w|[.,]\d)")
@@ -250,15 +249,13 @@ def write_toyota_excel(data: dict, template: Path, destination: Path) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--pdf", type=Path, help="Input PDF. Defaults to PDF_PATH in this script.")
+    parser.add_argument("--pdf", type=Path, required=True, help="Input PDF file.")
     parser.add_argument("--excel", nargs="?", const="", metavar="OUTPUT",
                         help="Write the Toyota workbook, optionally to the specified .xlsx path.")
     parser.add_argument("--template", type=Path, default=TOYOTA_TEMPLATE,
                         help="Excel template to use with --excel. Defaults to the project's Toyota template.")
     args = parser.parse_args()
-    if args.pdf is None and not PDF_PATH.strip():
-        parser.error("Set PDF_PATH at the top of the script or pass --pdf.")
-    pdf_path = (args.pdf or Path(PDF_PATH)).expanduser()
+    pdf_path = args.pdf.expanduser()
     try:
         result = extract_pdf_text(pdf_path)
         if args.excel is None:

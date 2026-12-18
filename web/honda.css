@@ -13,6 +13,7 @@
 
 .honda-history-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); }
 .honda-saved-files { display: grid; gap: 8px; margin-top: 14px; }
+.honda-saved-file-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
 .honda-saved-file { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 8px; align-items: center; width: 100%; min-width: 0; padding: 9px 10px; border: 1px solid #dbe4eb; border-radius: 9px; background: #f7f9fc; color: #173a57; text-align: left; }
 .honda-saved-file:hover { background: #edf3f9; border-color: #a9becd; }
 .honda-saved-file strong, .honda-saved-file small { display: block; overflow-wrap: anywhere; }

@@ -94,12 +94,42 @@ export function registerHondaRoutes(app: FastifyInstance, options: Options) {
       png BLOB NOT NULL,
       qr_payload BLOB
     );
+    CREATE TABLE IF NOT EXISTS honda_id_sequence (
+      singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+      last_id INTEGER NOT NULL
+    );
+    -- Start above existing IDs so old document and preview URLs cannot point at a new upload.
+    INSERT INTO honda_id_sequence (singleton, last_id)
+    VALUES (1, max(
+      (SELECT coalesce(max(id), 0) FROM documents),
+      (SELECT coalesce(max(id), 0) FROM cards)
+    ))
+    ON CONFLICT (singleton) DO UPDATE SET last_id = excluded.last_id
+      WHERE excluded.last_id > honda_id_sequence.last_id;
   `);
   app.addHook('onClose', async () => db.close());
 
   app.get('/api/honda/documents', () => ({
     documents: db.prepare(`SELECT ${documentFields} FROM documents ORDER BY uploaded_at DESC, id DESC`).all(),
   }));
+
+  app.delete<{ Params: DocumentId }>('/api/honda/documents/:documentId', (req, reply) => {
+    const id = Number(req.params.documentId);
+    if (!/^[1-9]\d*$/.test(req.params.documentId) || !Number.isSafeInteger(id))
+      throw badRequest('Choose a valid Honda PDF.');
+
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.prepare('DELETE FROM previews WHERE card_id IN (SELECT id FROM cards WHERE document_id = ?)').run(id);
+      db.prepare('DELETE FROM cards WHERE document_id = ?').run(id);
+      db.prepare('DELETE FROM documents WHERE id = ?').run(id);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+    return reply.code(204).send();
+  });
 
   app.post<{ Querystring: { year?: string } }>('/api/honda/documents', async (req, reply) => {
     const receivedAt = new Date();
@@ -123,15 +153,18 @@ export function registerHondaRoutes(app: FastifyInstance, options: Options) {
     let duplicate: boolean;
     try {
       // A second upload of the same PDF can finish extracting while the first is being saved.
+      const lastId = db.prepare('UPDATE honda_id_sequence SET last_id = last_id + ? RETURNING last_id')
+        .get(1 + result.cards.length)!.last_id as number;
+      const documentId = lastId - result.cards.length;
       const inserted = db.prepare(`
-        INSERT INTO documents (filename, sha256, year, pdf, pdf_page_count, card_count, uploaded_date, uploaded_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (sha256, year) DO NOTHING
-      `).run(filename, hash, year, pdf, result.page_count, result.cards.length, uploadDate, receivedAt.toISOString());
+        INSERT INTO documents (id, filename, sha256, year, pdf, pdf_page_count, card_count, uploaded_date, uploaded_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (sha256, year) DO NOTHING
+      `).run(documentId, filename, hash, year, pdf, result.page_count, result.cards.length, uploadDate, receivedAt.toISOString());
       duplicate = !inserted.changes;
       if (!duplicate) {
-        const addCard = db.prepare('INSERT INTO cards (document_id, card_date, printed_page, card_json) VALUES (?, ?, ?, ?)');
-        for (const card of result.cards)
-          addCard.run(inserted.lastInsertRowid, card.card_date, card.printed_page, JSON.stringify(card));
+        const addCard = db.prepare('INSERT INTO cards (id, document_id, card_date, printed_page, card_json) VALUES (?, ?, ?, ?, ?)');
+        for (const [index, card] of result.cards.entries())
+          addCard.run(documentId + index + 1, documentId, card.card_date, card.printed_page, JSON.stringify(card));
       }
       db.exec('COMMIT');
     } catch (error) {
@@ -173,8 +206,13 @@ export function registerHondaRoutes(app: FastifyInstance, options: Options) {
     if (lineEnd < 0) throw new Error('The Honda worker returned an invalid image.');
     const info = JSON.parse(result.subarray(0, lineEnd).toString('utf8')) as { qr: string | null };
     const png = result.subarray(lineEnd + 1);
-    db.prepare('INSERT OR IGNORE INTO previews (card_id, png, qr_payload) VALUES (?, ?, ?)')
-      .run(id, png, info.qr === null ? null : Buffer.from(info.qr, 'base64'));
+    // The PDF may have been deleted while the preview worker was running.
+    const preview = db.prepare(`
+      INSERT OR IGNORE INTO previews (card_id, png, qr_payload)
+      SELECT id, ?, ? FROM cards WHERE id = ?
+    `).run(png, info.qr === null ? null : Buffer.from(info.qr, 'base64'), id);
+    if (!preview.changes && !db.prepare('SELECT id FROM cards WHERE id = ?').get(id))
+      throw badRequest('This Honda card could not be found.', 404);
     return reply.type('image/png').send(png);
   });
 
